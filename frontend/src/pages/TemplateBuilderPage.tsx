@@ -116,6 +116,16 @@ async function errorText(res: Response): Promise<string> {
   return `Máy chủ báo lỗi ${res.status}`;
 }
 
+// Wide screens: the column fits the window, so "Lưu" never needs scrolling to.
+// Narrow screens: it simply follows the photo.
+const PANEL_CSS = `
+  .tpl-panel { flex: 1 1 300px; max-width: 380px; display: flex; flex-direction: column; gap: 10px; }
+  @media (min-width: 820px) {
+    .tpl-panel { position: sticky; top: 12px; max-height: calc(100vh - 182px); }
+    .tpl-marks { flex: 1 1 auto; min-height: 120px; overflow-y: auto; }
+  }
+`;
+
 const input: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box', border: '1.5px solid #D1D5DB', borderRadius: 8,
   padding: '8px 10px', fontSize: 14, fontFamily: 'inherit', background: '#fff', marginTop: 4,
@@ -253,20 +263,16 @@ export default function TemplateBuilderPage() {
           )}
         </div>
 
-        <div style={{ flex: '1 1 300px', maxWidth: 380, position: 'sticky', top: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <Card style={{ padding: 16 }}>
+        <style>{PANEL_CSS}</style>
+        <div className="tpl-panel">
+          <Card style={{ padding: 12, flexShrink: 0 }}>
             <div style={stepTitle}>1. Tên mẫu</div>
             <input style={{ ...input, marginTop: 0 }} value={name} maxLength={100} placeholder="Ví dụ: Phiếu giữa kỳ Toán"
               onChange={e => { setName(e.target.value); setDirty(true); }} />
-            {image && (
-              <label style={{ ...note, display: 'block', marginTop: 8 }}>{savedId == null ? 'Đổi ảnh khác (xoá các khung đã đánh dấu)' : 'Đổi ảnh khác'}
-                <input type="file" accept="image/jpeg,image/png" style={input} onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
-              </label>
-            )}
           </Card>
 
           {image && (
-            <Card style={{ padding: 16 }}>
+            <Card className="tpl-marks" style={{ padding: 12 }}>
               <div style={stepTitle}>2. Đánh dấu từng khung trên phiếu</div>
               <div style={{ ...note, marginBottom: 6 }}>Khung này là gì?</div>
               <select aria-label="Loại khung" style={input} value={kind} onChange={e => { setKind(e.target.value as Kind); setFirst(null); setError(''); }}>
@@ -308,11 +314,14 @@ export default function TemplateBuilderPage() {
                   <Button size="sm" variant="secondary" onClick={() => { setRegions(rs => rs.filter(x => x.id !== r.id)); changed(); }}>Xoá</Button>
                 </div>
               ))}
+              <label style={{ ...note, display: 'block', marginTop: 8 }}>{savedId == null ? 'Đổi ảnh khác (xoá các khung đã đánh dấu)' : 'Đổi ảnh khác'}
+                <input type="file" accept="image/jpeg,image/png" style={input} onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
+              </label>
             </Card>
           )}
 
           {regions.length > 0 && (
-            <Card style={{ padding: 16 }}>
+            <Card style={{ padding: 12, flexShrink: 0 }}>
               <div style={stepTitle}>3. Lưu và chấm thử</div>
               <Button onClick={save} disabled={!!busy}>{savedId == null ? 'Lưu mẫu' : 'Lưu thay đổi'}</Button>
               {savedId != null && !dirty && (
@@ -322,7 +331,7 @@ export default function TemplateBuilderPage() {
                 </>
               )}
               {trial && (
-                <div style={{ marginTop: 10, maxHeight: 260, overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 4, fontSize: 13 }}>
+                <div style={{ marginTop: 10, maxHeight: 96, overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 4, fontSize: 13 }}>
                   {trial.map(([label, value]) => <div key={label}>{label}: <b>{value}</b></div>)}
                 </div>
               )}
