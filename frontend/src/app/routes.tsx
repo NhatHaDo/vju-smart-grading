@@ -43,6 +43,13 @@ function RequireEditor({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+// The manual coordinate screen is only for sheets the simple page can't do
+// (?manual=1) and for saved templates it can't open; old links go to the new page.
+function Coordinate() {
+  const { search } = useLocation();
+  return search ? <TemplateCoordinatePage /> : <Navigate to="/app/templates/new" replace />;
+}
+
 // /app/qr?k=… — the link in mã QR made before the public /qr page existed
 function OldQrLink() {
   return <Navigate to={`/qr${useLocation().search}`} replace />;
@@ -90,7 +97,7 @@ export default function AppRoutes() {
         <Route path="answer-key"      element={<AnswerKeyPage />} />
         <Route path="templates"       element={<RequireEditor><TemplatePage /></RequireEditor>} />
         <Route path="templates/new"   element={<RequireEditor><TemplateBuilderPage /></RequireEditor>} />
-        <Route path="template-coordinate" element={<RequireEditor><TemplateCoordinatePage /></RequireEditor>} />
+        <Route path="template-coordinate" element={<RequireEditor><Coordinate /></RequireEditor>} />
         <Route path="ocr-qr"               element={<Navigate to="/app/template-coordinate" replace />} />
         <Route path="analytics"       element={<AnalyticsPage />} />
         <Route path="excel-preview"   element={<ExcelPreviewPage />} />

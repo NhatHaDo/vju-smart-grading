@@ -153,7 +153,7 @@ function TemplateDetailPanel({
           <button
             onClick={onEdit}
             style={{ flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, border: '1.5px solid #E5E7EB', color: '#374151', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
-            Sửa template
+            Sửa mẫu
           </button>
           <button
             onClick={onDuplicate}
@@ -308,7 +308,7 @@ export default function TemplatePage() {
 
   // ── Edit ──────────────────────────────────────────────────────────────────
   function handleEdit(id: number) {
-    navigate(`/app/template-coordinate?templateId=${id}`);
+    navigate(`/app/templates/new?templateId=${id}`);
   }
 
   // ── Rename ────────────────────────────────────────────────────────────────

@@ -6,25 +6,35 @@
  * Lưới ô được tính từ 2 điểm đó và gửi đi đúng định dạng của màn đo toạ độ cũ
  * (TemplateCoordinatePage, vẫn dùng để sửa mẫu đã lưu và cho phiếu đặc biệt).
  */
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import Button from '../components/common/Button';
 import Card from '../components/common/Card';
 import PageHeader from '../components/layout/PageHeader';
-import { requestRaw } from '../services/apiClient';
+import { customFormsApi, requestRaw } from '../services/apiClient';
 import { fieldToPayload, type FieldDef, type FieldMeasurement } from './TemplateCoordinatePage';
 
 const PAGE: [number, number] = [1000, 1414];
 
-type Kind = 'mcq' | 'tf' | 'sbd' | 'made';
+type Info = 'sbd' | 'made' | 'cccd' | 'cathi' | 'mactdt' | 'tuchon';
+type Kind = 'mcq' | 'tf' | Info;
 type Pt = { x: number; y: number };
 interface Region { id: number; kind: Kind; rows: number; cols: number; first: Pt; last: Pt }
 
+// Block names the grader already knows for the student-information grids
+const INFO_KEYS: Record<Info, string> = { sbd: 'SoBaoDanh', made: 'MaDe', cccd: 'CCCD', cathi: 'CaThi', mactdt: 'MaCTDT', tuchon: 'TuChon' };
+const isInfo = (k: Kind): k is Info => k in INFO_KEYS;
+
+const digits = (name: string) => ({ name, hint: 'Khung tô số, mỗi cột là một chữ số', first: 'ô tròn trên cùng của cột đầu', last: 'ô tròn dưới cùng của cột cuối' });
 const KINDS: Record<Kind, { name: string; hint: string; first: string; last: string }> = {
-  mcq:  { name: 'Trắc nghiệm A B C D', hint: 'Một cột câu hỏi liền nhau', first: 'ô A của câu đầu', last: 'ô cuối của câu cuối' },
-  tf:   { name: 'Đúng / Sai', hint: 'Một câu gồm 4 ý a, b, c, d', first: 'ô Đúng của ý a', last: 'ô Sai của ý d' },
-  sbd:  { name: 'Số báo danh', hint: 'Các cột chữ số 0–9', first: 'ô số 0 cột đầu', last: 'ô số 9 cột cuối' },
-  made: { name: 'Mã đề', hint: 'Các cột chữ số 0–9', first: 'ô số 0 cột đầu', last: 'ô số 9 cột cuối' },
+  mcq:    { name: 'Câu trắc nghiệm (A B C D)', hint: 'Mỗi lần đánh dấu một khung câu hỏi liền nhau', first: 'ô A của câu đầu tiên', last: 'ô D (ô ngoài cùng) của câu cuối' },
+  tf:     { name: 'Câu Đúng / Sai', hint: 'Mỗi lần một câu, gồm 4 ý a, b, c, d', first: 'ô Đúng của ý a', last: 'ô Sai của ý d' },
+  sbd:    digits('Số báo danh'),
+  made:   digits('Mã đề'),
+  cccd:   digits('Số căn cước công dân'),
+  cathi:  digits('Ca thi'),
+  mactdt: digits('Mã chương trình đào tạo'),
+  tuchon: digits('Mã môn tự chọn'),
 };
 
 function shape(kind: Kind, count: number, options: number): { rows: number; cols: number } {
@@ -53,12 +63,12 @@ function withNumbers(regions: Region[]) {
   });
 }
 
-function toAreas(regions: Region[]) {
+function toAreas(regions: Region[], zeroLast: boolean) {
   return withNumbers(regions).flatMap(({ r, start, title }) => {
     const { hgap, vgap, size } = grid(r);
-    const info = r.kind === 'sbd' || r.kind === 'made';
+    const info = isInfo(r.kind);
     const def: FieldDef = {
-      key: r.kind === 'sbd' ? 'SoBaoDanh' : r.kind === 'made' ? 'MaDe' : `${r.kind}_${r.id}`,
+      key: isInfo(r.kind) ? INFO_KEYS[r.kind] : `${r.kind}_${r.id}`,
       label: title, shortLabel: info ? KINDS[r.kind].name : title, group: info ? 'info' : 'mcq',
       fieldType: info ? 'QTYPE_INT' : r.kind === 'tf' ? 'QTYPE_TRUE_FALSE' : 'QTYPE_MCQ4',
       rows: r.rows, cols: r.cols, color: '#C8102E',
@@ -72,8 +82,30 @@ function toAreas(regions: Region[]) {
       origin: [Math.round(r.first.x - size / 2), Math.round(r.first.y - size / 2)],
       bubbleDimensions: [size, size], hgap, vgap, rows: r.rows, cols: r.cols,
     };
-    return fieldToPayload(def, fm, PAGE);
+    const areas = fieldToPayload(def, fm, PAGE);
+    // same grid, digits printed 1…9 then 0 (the VJU sheets)
+    return info && zeroLast ? areas.map(a => ({ ...a, fieldType: 'QTYPE_INT_FROM_1' })) : areas;
   });
+}
+
+/** The regions of a template saved by this page; null for any other template
+ *  (those open in the manual coordinate screen). */
+function fromAreas(areas: Record<string, unknown>[]): { regions: Region[]; zeroLast: boolean } | null {
+  const regions: Region[] = [];
+  let zeroLast = false;
+  for (const [i, a] of areas.entries()) {
+    const key = String(a.blockName ?? '');
+    const info = (Object.keys(INFO_KEYS) as Info[]).find(k => INFO_KEYS[k] === key);
+    const kind: Kind | undefined = info ?? (/^mcq_\d+$/.test(key) ? 'mcq' : /^tf_\d+$/.test(key) ? 'tf' : undefined);
+    const origin = a.origin as number[] | undefined, size = a.bubbleDimensions as number[] | undefined;
+    const rows = Number(a.physicalRows), cols = Number(a.physicalCols);
+    if (!kind || a.compositeGroup || !origin || !size || !rows || !cols) return null;
+    if (a.fieldType === 'QTYPE_INT_FROM_1') zeroLast = true;
+    const hgap = Number(info ? a.labelsGap : a.bubblesGap), vgap = Number(info ? a.bubblesGap : a.labelsGap);
+    const first = { x: origin[0] + size[0] / 2, y: origin[1] + size[1] / 2 };
+    regions.push({ id: i + 1, kind, rows, cols, first, last: { x: first.x + (cols - 1) * hgap, y: first.y + (rows - 1) * vgap } });
+  }
+  return regions.length ? { regions, zeroLast } : null;
 }
 
 async function errorText(res: Response): Promise<string> {
@@ -93,11 +125,14 @@ const note: React.CSSProperties = { fontSize: 13, color: '#6B7280', lineHeight: 
 
 export default function TemplateBuilderPage() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const editId = Number(params.get('templateId')) || null;
+  const [zeroLast, setZeroLast] = useState(false);
   const [name, setName] = useState('');
   const [image, setImage] = useState('');
   const [regions, setRegions] = useState<Region[]>([]);
   const [kind, setKind] = useState<Kind>('mcq');
-  const [counts, setCounts] = useState<Record<Kind, number>>({ mcq: 10, tf: 1, sbd: 8, made: 3 });
+  const [counts, setCounts] = useState<Record<Kind, number>>({ mcq: 10, tf: 1, sbd: 8, made: 3, cccd: 12, cathi: 2, mactdt: 2, tuchon: 2 });
   const [options, setOptions] = useState(4);
   const [first, setFirst] = useState<Pt | null>(null);
   const [busy, setBusy] = useState('');
@@ -106,8 +141,18 @@ export default function TemplateBuilderPage() {
   const [dirty, setDirty] = useState(false);
   const [trial, setTrial] = useState<[string, string][] | null>(null);
 
-  const used = (k: Kind) => (k === 'sbd' || k === 'made') && regions.some(r => r.kind === k);
+  const used = (k: Kind) => isInfo(k) && regions.some(r => r.kind === k);
   const changed = () => { setDirty(true); setTrial(null); setError(''); };
+
+  // "Sửa": bring back the saved regions; the photo isn't stored, so it is chosen again
+  useEffect(() => {
+    if (!editId) return;
+    customFormsApi.get(editId).then(d => {
+      const found = fromAreas(d.areas as unknown as Record<string, unknown>[]);
+      if (!found) { navigate(`/app/template-coordinate?templateId=${editId}`, { replace: true }); return; }
+      setName(d.name); setRegions(found.regions); setZeroLast(found.zeroLast); setSavedId(editId);
+    }).catch(() => setError('Không mở được mẫu này.'));
+  }, [editId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function upload(file: File) {
     setBusy('Đang căn thẳng ảnh…'); setError('');
@@ -117,7 +162,8 @@ export default function TemplateBuilderPage() {
       if (!res.ok) { setError(await errorText(res)); return; }
       const d = await res.json() as { image: string; mime: string };
       setImage(`data:${d.mime};base64,${d.image}`);
-      setRegions([]); setFirst(null); changed();
+      if (savedId == null) setRegions([]);      // editing keeps the saved regions
+      setFirst(null); changed();
     } catch { setError('Không tải được ảnh. Kiểm tra kết nối rồi thử lại.'); }
     finally { setBusy(''); }
   }
@@ -142,7 +188,7 @@ export default function TemplateBuilderPage() {
     try {
       const res = await requestRaw('/api/v1/custom-forms/compile', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), pageDimensions: PAGE, areas: toAreas(regions),
+        body: JSON.stringify({ name: name.trim(), pageDimensions: PAGE, areas: toAreas(regions, zeroLast),
           ...(savedId != null ? { template_id: savedId } : {}) }),
       });
       if (!res.ok) { setError(await errorText(res)); return; }
@@ -160,7 +206,7 @@ export default function TemplateBuilderPage() {
       if (!res.ok) { setError(await errorText(res)); return; }
       const d = await res.json() as { answers?: Record<string, unknown>; student_info?: Record<string, unknown> };
       setTrial(Object.entries({ ...d.student_info, ...d.answers })
-        .map(([k, v]) => [k.replace(/^q(\d+)$/, 'Câu $1').replace('SoBaoDanh', 'Số báo danh').replace('MaDe', 'Mã đề'), v ? String(v) : 'trống']));
+        .map(([k, v]) => [k.replace(/^q(\d+)$/, 'Câu $1').replace('SoBaoDanh', 'Số báo danh').replace('MaDe', 'Mã đề').replace('CaThi', 'Ca thi').replace('MaCTDT', 'Mã CTĐT').replace('TuChon', 'Môn tự chọn'), v ? String(v) : 'trống']));
     } catch { setError('Không chấm được ảnh này.'); }
     finally { setBusy(''); }
   }
@@ -170,7 +216,7 @@ export default function TemplateBuilderPage() {
 
   return (
     <div>
-      <PageHeader title="Tạo mẫu phiếu" subtitle="Tải ảnh phiếu, đánh dấu các vùng tô, rồi lưu."
+      <PageHeader title={editId ? 'Sửa mẫu phiếu' : 'Tạo mẫu phiếu'} subtitle="Tải ảnh phiếu, đánh dấu các khung tô, rồi lưu."
         actions={<Button size="sm" variant="secondary" onClick={() => navigate('/app/templates')}>Danh sách mẫu</Button>} />
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, padding: 16, alignItems: 'flex-start' }}>
@@ -180,6 +226,7 @@ export default function TemplateBuilderPage() {
           {!image ? (
             <Card style={{ padding: 32, textAlign: 'center' }}>
               <div style={stepTitle}>Chọn ảnh phiếu trống hoặc phiếu mẫu</div>
+              {savedId != null && regions.length > 0 && <div style={{ ...note, marginBottom: 8 }}>Chọn lại ảnh phiếu để thấy các khung đã đánh dấu.</div>}
               <div style={{ ...note, marginBottom: 14 }}>Ảnh JPG hoặc PNG, chụp thẳng, thấy đủ 4 góc phiếu.</div>
               <input type="file" accept="image/jpeg,image/png" onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
             </Card>
@@ -212,7 +259,7 @@ export default function TemplateBuilderPage() {
             <input style={{ ...input, marginTop: 0 }} value={name} maxLength={100} placeholder="Ví dụ: Phiếu giữa kỳ Toán"
               onChange={e => { setName(e.target.value); setDirty(true); }} />
             {image && (
-              <label style={{ ...note, display: 'block', marginTop: 8 }}>Đổi ảnh khác (xoá các vùng đã đánh dấu)
+              <label style={{ ...note, display: 'block', marginTop: 8 }}>{savedId == null ? 'Đổi ảnh khác (xoá các khung đã đánh dấu)' : 'Đổi ảnh khác'}
                 <input type="file" accept="image/jpeg,image/png" style={input} onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
               </label>
             )}
@@ -220,19 +267,28 @@ export default function TemplateBuilderPage() {
 
           {image && (
             <Card style={{ padding: 16 }}>
-              <div style={stepTitle}>2. Đánh dấu vùng</div>
-              <select aria-label="Loại vùng" style={input} value={kind} onChange={e => { setKind(e.target.value as Kind); setFirst(null); setError(''); }}>
+              <div style={stepTitle}>2. Đánh dấu từng khung trên phiếu</div>
+              <div style={{ ...note, marginBottom: 6 }}>Khung này là gì?</div>
+              <select aria-label="Loại khung" style={input} value={kind} onChange={e => { setKind(e.target.value as Kind); setFirst(null); setError(''); }}>
                 {(Object.keys(KINDS) as Kind[]).map(x => <option key={x} value={x}>{KINDS[x].name}</option>)}
               </select>
               <div style={{ ...note, marginTop: 4 }}>{k.hint}</div>
+              {isInfo(kind) && (
+                <label style={{ ...note, display: 'block', marginTop: 8 }}>Chữ số in trên phiếu
+                  <select style={input} value={zeroLast ? '1' : '0'} onChange={e => { setZeroLast(e.target.value === '1'); changed(); }}>
+                    <option value="0">Từ 0 đến 9</option>
+                    <option value="1">Từ 1 đến 9, rồi đến 0</option>
+                  </select>
+                </label>
+              )}
               {kind !== 'tf' && (
-                <label style={{ ...note, display: 'block', marginTop: 8 }}>{kind === 'mcq' ? 'Số câu trong cột' : 'Số cột chữ số'}
+                <label style={{ ...note, display: 'block', marginTop: 8 }}>{kind === 'mcq' ? 'Khung có bao nhiêu câu?' : 'Có bao nhiêu chữ số?'}
                   <input type="number" min={1} max={kind === 'mcq' ? 50 : 12} style={input} value={counts[kind]}
                     onChange={e => { setCounts(c => ({ ...c, [kind]: Math.min(50, Math.max(1, Number(e.target.value) || 1)) })); setFirst(null); }} />
                 </label>
               )}
               {kind === 'mcq' && (
-                <label style={{ ...note, display: 'block', marginTop: 8 }}>Số lựa chọn mỗi câu
+                <label style={{ ...note, display: 'block', marginTop: 8 }}>Mỗi câu có mấy ô chọn?
                   <select style={input} value={options} onChange={e => { setOptions(Number(e.target.value)); setFirst(null); }}>
                     {[2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
                   </select>
@@ -242,8 +298,8 @@ export default function TemplateBuilderPage() {
                 {used(kind) ? `${k.name} đã được đánh dấu.` : !first ? <>Bấm vào giữa <b>{k.first}</b>.</> : <>Bấm vào giữa <b>{k.last}</b>.</>}
               </div>
               <div style={{ ...note, marginTop: 6 }}>
-                Phiếu có phần trả lời ngắn (số thập phân)? <button type="button" onClick={() => navigate('/app/template-coordinate')}
-                  style={{ border: 'none', background: 'none', padding: 0, color: '#C8102E', cursor: 'pointer', font: 'inherit', textDecoration: 'underline' }}>Dùng màn đo thủ công</button>
+                Phiếu có câu trả lời bằng số? <button type="button" onClick={() => navigate('/app/template-coordinate?manual=1')}
+                  style={{ border: 'none', background: 'none', padding: 0, color: '#C8102E', cursor: 'pointer', font: 'inherit', textDecoration: 'underline' }}>Dùng cách đo thủ công</button>
               </div>
 
               {numbered.map(({ r, title }) => (
