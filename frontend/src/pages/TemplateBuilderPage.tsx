@@ -53,6 +53,13 @@ function grid(r: Pick<Region, 'rows' | 'cols' | 'first' | 'last'>) {
   return { hgap, vgap, size };
 }
 
+/** True when two marked regions share part of the sheet. */
+function overlaps(a: Pick<Region, 'rows' | 'cols' | 'first' | 'last'>, b: Pick<Region, 'rows' | 'cols' | 'first' | 'last'>) {
+  const pad = grid(a).size / 2 + grid(b).size / 2 - 2;
+  return a.first.x < b.last.x + pad && b.first.x < a.last.x + pad
+      && a.first.y < b.last.y + pad && b.first.y < a.last.y + pad;
+}
+
 /** Numbers the questions in the order the regions were added. */
 function withNumbers(regions: Region[]) {
   let mcq = 1, tf = 1;
@@ -143,6 +150,7 @@ export default function TemplateBuilderPage() {
   const [regions, setRegions] = useState<Region[]>([]);
   const [kind, setKind] = useState<Kind>('mcq');
   const [counts, setCounts] = useState<Record<Kind, number>>({ mcq: 10, tf: 1, sbd: 8, made: 3, cccd: 12, cathi: 2, mactdt: 2, tuchon: 2 });
+  const [countText, setCountText] = useState<string | null>(null);
   const [options, setOptions] = useState(4);
   const [first, setFirst] = useState<Pt | null>(null);
   const [busy, setBusy] = useState('');
@@ -150,6 +158,15 @@ export default function TemplateBuilderPage() {
   const [savedId, setSavedId] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [trial, setTrial] = useState<[string, string][] | null>(null);
+
+  const maxCount = kind === 'mcq' ? 50 : 12;
+  const setCount = (text: string) => {
+    // the box may be empty while typing; the last number stays until a new one is typed
+    setCountText(text);
+    const n = Math.floor(Number(text));
+    if (n >= 1) setCounts(c => ({ ...c, [kind]: Math.min(maxCount, n) }));
+    setFirst(null);
+  };
 
   const used = (k: Kind) => isInfo(k) && regions.some(r => r.kind === k);
   const changed = () => { setDirty(true); setTrial(null); setError(''); };
@@ -188,6 +205,11 @@ export default function TemplateBuilderPage() {
       setError(`Điểm thứ hai phải là ${KINDS[kind].last}, nằm phía dưới, bên phải điểm đầu. Bấm lại.`);
       return;
     }
+    if (regions.some(r => overlaps(r, { rows, cols, first, last: p }))) {
+      setError('Khung này đè lên một khung đã đánh dấu. Bấm lại chỗ khác, hoặc xoá khung cũ trước.');
+      setFirst(null);
+      return;
+    }
     setRegions(rs => [...rs, { id: Math.max(0, ...rs.map(r => r.id)) + 1, kind, rows, cols, first, last: p }]);
     setFirst(null); changed();
   }
@@ -196,6 +218,12 @@ export default function TemplateBuilderPage() {
     if (!name.trim()) { setError('Đặt tên cho mẫu trước khi lưu.'); return; }
     setBusy('Đang lưu…'); setError('');
     try {
+      // the server updates a template of the same name — never do that by accident
+      const { forms } = await customFormsApi.list();
+      if (forms.some(f => f.name === name.trim() && f.id !== savedId)) {
+        setError(`Đã có mẫu tên "${name.trim()}". Đặt tên khác, hoặc vào Danh sách mẫu bấm Sửa mẫu đó.`);
+        return;
+      }
       const res = await requestRaw('/api/v1/custom-forms/compile', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name.trim(), pageDimensions: PAGE, areas: toAreas(regions, zeroLast),
@@ -214,9 +242,13 @@ export default function TemplateBuilderPage() {
       const fd = new FormData(); fd.append('image', file);
       const res = await requestRaw(`/api/v1/omr/debug-grade?template_id=${savedId}`, { method: 'POST', body: fd });
       if (!res.ok) { setError(await errorText(res)); return; }
-      const d = await res.json() as { answers?: Record<string, unknown>; student_info?: Record<string, unknown> };
+      const d = await res.json() as { answers?: Record<string, unknown>; student_info?: Record<string, unknown>; sheet_match?: number | null };
+      if (d.sheet_match != null && d.sheet_match < 0.75) {
+        setError('Ảnh này không khớp với mẫu: máy không tìm đủ ô tròn. Chọn đúng phiếu, chụp thẳng, hoặc kiểm tra lại các khung đã đánh dấu.');
+        return;
+      }
       setTrial(Object.entries({ ...d.student_info, ...d.answers })
-        .map(([k, v]) => [k.replace(/^q(\d+)$/, 'Câu $1').replace('SoBaoDanh', 'Số báo danh').replace('MaDe', 'Mã đề').replace('CaThi', 'Ca thi').replace('MaCTDT', 'Mã CTĐT').replace('TuChon', 'Môn tự chọn'), v ? String(v) : 'trống']));
+        .map(([k, v]) => [k.replace(/^q(\d+)$/, 'Câu $1').replace(/^tf(\d+)$/, (_, n) => `Đ/S câu ${Math.ceil(Number(n) / 4)}${'abcd'[(Number(n) - 1) % 4]}`).replace('SoBaoDanh', 'Số báo danh').replace('MaDe', 'Mã đề').replace('CaThi', 'Ca thi').replace('MaCTDT', 'Mã CTĐT').replace('TuChon', 'Môn tự chọn'), v ? String(v) : 'trống']));
     } catch { setError('Không chấm được ảnh này.'); }
     finally { setBusy(''); }
   }
@@ -231,7 +263,7 @@ export default function TemplateBuilderPage() {
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, padding: 16, alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 420px', maxWidth: 760, minWidth: 0 }}>
-          {error && <div role="alert" style={{ ...note, color: '#B91C1C', background: '#FEF2F2', borderRadius: 8, padding: '10px 12px', marginBottom: 10 }}>{error}</div>}
+          {error && <div role="alert" style={{ ...note, position: 'sticky', top: 8, zIndex: 5, boxShadow: '0 2px 10px rgba(0,0,0,0.12)', color: '#B91C1C', background: '#FEF2F2', borderRadius: 8, padding: '10px 12px', marginBottom: 10 }}>{error}</div>}
           {busy && <div style={{ ...note, marginBottom: 10 }}>{busy}</div>}
           {!image ? (
             <Card style={{ padding: 32, textAlign: 'center' }}>
@@ -275,7 +307,7 @@ export default function TemplateBuilderPage() {
             <Card className="tpl-marks" style={{ padding: 12 }}>
               <div style={stepTitle}>2. Đánh dấu từng khung trên phiếu</div>
               <div style={{ ...note, marginBottom: 6 }}>Khung này là gì?</div>
-              <select aria-label="Loại khung" style={input} value={kind} onChange={e => { setKind(e.target.value as Kind); setFirst(null); setError(''); }}>
+              <select aria-label="Loại khung" style={input} value={kind} onChange={e => { setKind(e.target.value as Kind); setCountText(null); setFirst(null); setError(''); }}>
                 {(Object.keys(KINDS) as Kind[]).map(x => <option key={x} value={x}>{KINDS[x].name}</option>)}
               </select>
               <div style={{ ...note, marginTop: 4 }}>{k.hint}</div>
@@ -289,8 +321,8 @@ export default function TemplateBuilderPage() {
               )}
               {kind !== 'tf' && (
                 <label style={{ ...note, display: 'block', marginTop: 8 }}>{kind === 'mcq' ? 'Khung có bao nhiêu câu?' : 'Có bao nhiêu chữ số?'}
-                  <input type="number" min={1} max={kind === 'mcq' ? 50 : 12} style={input} value={counts[kind]}
-                    onChange={e => { setCounts(c => ({ ...c, [kind]: Math.min(50, Math.max(1, Number(e.target.value) || 1)) })); setFirst(null); }} />
+                  <input type="number" min={1} max={maxCount} style={input} value={countText ?? counts[kind]}
+                    onChange={e => setCount(e.target.value)} onBlur={() => setCountText(null)} />
                 </label>
               )}
               {kind === 'mcq' && (
