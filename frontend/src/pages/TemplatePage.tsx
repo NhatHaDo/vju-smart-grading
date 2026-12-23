@@ -12,7 +12,6 @@
  *   Đổi tên, Nhân bản, Export, Xóa → như cũ
  */
 import { useState, useEffect, useRef } from 'react';
-import { Pencil, Trash2, Copy, Download, RefreshCw, Plus, Eye, Play } from 'lucide-react';
 import Card from '../components/common/Card';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
@@ -148,33 +147,33 @@ function TemplateDetailPanel({
         <button
           onClick={onUseForGrading}
           style={{ width: '100%', padding: '10px 0', borderRadius: 9, fontSize: 13, fontWeight: 700, border: 'none', background: '#C8102E', color: '#fff', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-          <Play size={13} /> Dùng để chấm
+          Dùng để chấm
         </button>
         <div style={{ display: 'flex', gap: 6 }}>
           <button
             onClick={onEdit}
             style={{ flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, border: '1.5px solid #E5E7EB', color: '#374151', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
-            <Pencil size={11} /> Sửa template
+            Sửa template
           </button>
           <button
             onClick={onDuplicate}
             disabled={actionLoading}
             style={{ flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, border: '1.5px solid #E5E7EB', color: '#374151', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
-            <Copy size={11} /> Nhân bản
+            Nhân bản
           </button>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
           <button
             onClick={onExport}
             style={{ flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, border: '1.5px solid #E5E7EB', color: '#374151', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
-            <Download size={11} /> Export JSON
+            Export JSON
           </button>
           {!meta.is_default && (
             <button
               onClick={onDelete}
               disabled={actionLoading}
               style={{ flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, border: '1.5px solid #FECACA', color: '#C8102E', background: '#FEF2F2', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
-              <Trash2 size={11} /> Xóa
+              Xóa
             </button>
           )}
         </div>
@@ -398,15 +397,15 @@ export default function TemplatePage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <PageHeader
-        title="Template phiếu"
-        subtitle="Quản lý custom template đã define"
+        title="Mẫu phiếu"
+        subtitle="Các mẫu phiếu bạn đã tạo"
         actions={
           <div style={{ display: 'flex', gap: 8 }}>
-            <Button size="sm" icon={<RefreshCw size={13} />} variant="secondary" onClick={load}>
+            <Button size="sm" variant="secondary" onClick={load}>
               Làm mới
             </Button>
-            <Button size="sm" icon={<Plus size={13} />} onClick={() => navigate('/app/template-coordinate')}>
-              Define phiếu mới
+            <Button size="sm" onClick={() => navigate('/app/templates/new')}>
+              Tạo mẫu mới
             </Button>
           </div>
         }
@@ -420,7 +419,7 @@ export default function TemplatePage() {
           {/* Error */}
           {error && (
             <Card style={{ padding: '12px 16px', background: '#FEF2F2', border: '1px solid #FECACA', marginBottom: 14 }}>
-              <div style={{ fontSize: 13, color: '#C8102E' }}>⚠ {error}</div>
+              <div style={{ fontSize: 13, color: '#C8102E' }}>{error}</div>
             </Card>
           )}
 
@@ -435,10 +434,10 @@ export default function TemplatePage() {
           {!loading && !error && forms.length === 0 && (
             <Card style={{ padding: '40px 20px', textAlign: 'center' }}>
               <div style={{ fontSize: 14, color: '#6B7280', marginBottom: 12 }}>
-                Chưa có custom template nào.
+                Bạn chưa tạo mẫu nào.
               </div>
-              <Button size="sm" icon={<Plus size={13} />} onClick={() => navigate('/app/template-coordinate')}>
-                Define phiếu đầu tiên
+              <Button size="sm" onClick={() => navigate('/app/templates/new')}>
+                Tạo mẫu đầu tiên
               </Button>
             </Card>
           )}
@@ -503,14 +502,14 @@ export default function TemplatePage() {
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
                       <button style={btnStyle(isSelected ? '#C8102E' : undefined)}
                         onClick={e => { e.stopPropagation(); handleView(f.id); }}>
-                        <Eye size={10} /> {isSelected ? 'Đang xem' : 'Xem'}
+                        {isSelected ? 'Đang xem' : 'Xem'}
                       </button>
                       <button style={btnStyle()} onClick={e => { e.stopPropagation(); handleEdit(f.id); }}>
-                        <Pencil size={10} /> Sửa
+                        Sửa
                       </button>
                       <button style={{ ...btnStyle('#C8102E'), background: '#FEF2F2' }}
                         onClick={e => { e.stopPropagation(); handleUseForGrading(f.id); }}>
-                        <Play size={10} /> Chấm
+                        Chấm
                       </button>
                     </div>
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
@@ -520,17 +519,17 @@ export default function TemplatePage() {
                         </button>
                       )}
                       <button style={btnStyle()} onClick={e => { e.stopPropagation(); handleDuplicate(f.id); }} disabled={busy}>
-                        <Copy size={10} /> Nhân bản
+                        Nhân bản
                       </button>
                       <button style={btnStyle()} onClick={e => { e.stopPropagation(); handleExport(f.id, f.name); }}>
-                        <Download size={10} />
+                        Tải file
                       </button>
                       {!f.is_default && (
                         <button
                           style={{ ...btnStyle('#FECACA'), color: '#C8102E' }}
                           onClick={e => { e.stopPropagation(); handleDelete(f.id, f.name); }}
                           disabled={busy}>
-                          <Trash2 size={10} />
+                          Xoá
                         </button>
                       )}
                     </div>
@@ -545,7 +544,6 @@ export default function TemplatePage() {
         <div style={{ width: 380, flexShrink: 0, overflowY: 'auto', padding: '20px 20px', background: '#FAFAFA' }}>
           {selectedId === null ? (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', textAlign: 'center', color: '#9CA3AF' }}>
-              <div style={{ fontSize: 36, marginBottom: 12 }}>📋</div>
               <div style={{ fontSize: 14, fontWeight: 600, color: '#6B7280', marginBottom: 6 }}>Chưa chọn template</div>
               <div style={{ fontSize: 12 }}>Bấm <b>Xem</b> hoặc click vào một template bên trái để xem chi tiết.</div>
             </div>

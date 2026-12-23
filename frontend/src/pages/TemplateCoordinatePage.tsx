@@ -27,7 +27,7 @@ type PickStep     = 'roi' | 'box' | 'hgap' | 'vgap' | 'done';
 type SubMode      = 'firstlast' | 'multi';
 type TemplateMode = 'vju_preset' | 'custom';
 
-interface FieldDef {
+export interface FieldDef {
   key:                string;
   label:              string;
   shortLabel:         string;
@@ -56,7 +56,7 @@ interface FieldDef {
   decimalPositions?:  number[];
 }
 
-interface FieldMeasurement {
+export interface FieldMeasurement {
   box:              [number, number, number, number] | null;
   origin:           [number, number] | null;
   bubbleDimensions: [number, number] | null;
@@ -383,7 +383,7 @@ function buildSignedDecimalAreas(def: FieldDef, fm: FieldMeasurement, pageDims: 
   return areas;
 }
 
-function fieldToPayload(def: FieldDef, fm: FieldMeasurement, pageDims: [number, number]): Record<string, unknown>[] {
+export function fieldToPayload(def: FieldDef, fm: FieldMeasurement, pageDims: [number, number]): Record<string, unknown>[] {
   if (def.fieldType === 'QTYPE_SIGNED_DECIMAL') {
     return buildSignedDecimalAreas(def, fm, pageDims);
   }

@@ -15,6 +15,7 @@ import ResultsPage       from '../pages/ResultsPage';
 import ReviewErrorsPage  from '../pages/ReviewErrorsPage';
 import AnswerKeyPage     from '../pages/AnswerKeyPage';
 import TemplatePage      from '../pages/TemplatePage';
+import TemplateBuilderPage from '../pages/TemplateBuilderPage';
 import TemplateCoordinatePage from '../pages/TemplateCoordinatePage';
 import AnalyticsPage     from '../pages/AnalyticsPage';
 import ExcelPreviewPage  from '../pages/ExcelPreviewPage';
@@ -88,6 +89,7 @@ export default function AppRoutes() {
         <Route path="review-errors"   element={<ReviewErrorsPage />} />
         <Route path="answer-key"      element={<AnswerKeyPage />} />
         <Route path="templates"       element={<RequireEditor><TemplatePage /></RequireEditor>} />
+        <Route path="templates/new"   element={<RequireEditor><TemplateBuilderPage /></RequireEditor>} />
         <Route path="template-coordinate" element={<RequireEditor><TemplateCoordinatePage /></RequireEditor>} />
         <Route path="ocr-qr"               element={<Navigate to="/app/template-coordinate" replace />} />
         <Route path="analytics"       element={<AnalyticsPage />} />
