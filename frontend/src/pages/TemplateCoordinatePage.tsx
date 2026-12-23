@@ -542,15 +542,16 @@ export default function TemplateCoordinatePage() {
   const completedCount = activeFields.filter(d => isComplete(fieldStates[d.key] ?? initFm(d))).length;
 
   // ── Fit page ──────────────────────────────────────────────────────────────
-  function computeFitZoom(w: number, h: number): number {
+  // Fit the sheet to the WIDTH of the work area (scroll for the rest): fitting
+  // the whole page into the height left it too small to aim at a bubble.
+  function computeFitZoom(w: number): number {
     const container = canvasContainerRef.current;
-    const cw = container ? Math.max(300, container.clientWidth  - 20) : 700;
-    const ch = container ? Math.max(300, container.clientHeight - 50) : 900;
-    return Math.round(Math.min(cw / w, ch / h, 1.0) * 20) / 20;
+    const cw = container ? Math.max(300, container.clientWidth - 20) : 700;
+    return Math.floor(Math.min(cw / w, 1.2) * 20) / 20;
   }
   function fitPage() {
     if (!imgRef.current) return;
-    setZoom(computeFitZoom(pageDims[0], pageDims[1]));
+    setZoom(computeFitZoom(pageDims[0]));
   }
 
   // ── Canvas resize ─────────────────────────────────────────────────────────
@@ -705,12 +706,7 @@ export default function TemplateCoordinatePage() {
       imgRef.current = img;
       const w = img.naturalWidth, h = img.naturalHeight;
       setPageDims([w, h]);
-      const container = canvasContainerRef.current;
-      if (container) {
-        const cw = Math.max(300, container.clientWidth  - 20);
-        const ch = Math.max(300, container.clientHeight - 50);
-        setZoom(Math.round(Math.min(cw / w, ch / h, 1.0) * 20) / 20);
-      } else { setZoom(0.7); }
+      setZoom(computeFitZoom(w));
     };
     img.src = imgSrc;
   }, [imgSrc]);
@@ -1602,7 +1598,7 @@ export default function TemplateCoordinatePage() {
                 onChange={e => setZoom(+e.target.value / 100)}
                 style={{ width: 80, accentColor: '#C8102E' }} />
               <button onClick={fitPage} style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, border: '1.5px solid #E5E7EB', background: '#F9FAFB', color: '#374151', cursor: 'pointer', fontFamily: 'inherit' }}>
-                Fit page
+                Vừa màn hình
               </button>
             </div>
             {saveMsg && <div style={{ fontSize: 11, color: '#065F46', background: '#D1FAE5', padding: '4px 10px', borderRadius: 6 }}>{saveMsg}</div>}
