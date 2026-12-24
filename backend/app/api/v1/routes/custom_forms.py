@@ -337,6 +337,28 @@ def compile_custom_form(
     }
 
 
+def _find_bubbles(gray: np.ndarray) -> list[list[float]]:
+    """Centres of the round bubbles on an aligned sheet, so a click in the
+    template builder can snap to the exact centre."""
+    binary = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                   cv2.THRESH_BINARY_INV, 31, 8)
+    contours, _ = cv2.findContours(binary, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    found: list[list[float]] = []
+    for c in contours:
+        x, y, w, h = cv2.boundingRect(c)
+        if not (10 <= w <= 34 and 10 <= h <= 34 and 0.8 <= w / h <= 1.25):
+            continue
+        hull = cv2.convexHull(c)
+        area, around = cv2.contourArea(hull), cv2.arcLength(hull, True)
+        # a circle: 4πA/P² near 1 (a square is 0.785) and π/4 of its box
+        if around == 0 or 4 * np.pi * area / around ** 2 < 0.82 or area / (w * h) > 0.86:
+            continue
+        cx, cy = x + w / 2, y + h / 2
+        if all(abs(cx - a) > 6 or abs(cy - b) > 6 for a, b in found):
+            found.append([cx, cy])
+    return found
+
+
 @router.post("/align-image")
 async def align_image_for_picker(
     file: UploadFile = File(...),
@@ -400,6 +422,7 @@ async def align_image_for_picker(
         "height":         ALIGN_SIZE[1],
         "align_method":   method,
         "pageDimensions": ALIGN_SIZE,
+        "bubbles":        _find_bubbles(aligned),
     }
 
 

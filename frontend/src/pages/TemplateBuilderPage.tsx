@@ -115,6 +115,42 @@ function fromAreas(areas: Record<string, unknown>[]): { regions: Region[]; zeroL
   return regions.length ? { regions, zeroLast } : null;
 }
 
+const SNAP = 14;   // page units: less than half the gap between two bubbles
+
+/** The centre of the bubble under the pointer, or the pointer itself. */
+function snap(p: Pt, bubbles: number[][]): Pt & { snapped: boolean } {
+  let best: number[] | undefined, dist = SNAP;
+  for (const b of bubbles) {
+    const d = Math.hypot(b[0] - p.x, b[1] - p.y);
+    if (d < dist) { best = b; dist = d; }
+  }
+  return best ? { x: best[0], y: best[1], snapped: true } : { ...p, snapped: false };
+}
+
+function pointer(e: React.MouseEvent<SVGSVGElement>): Pt {
+  const box = e.currentTarget.getBoundingClientRect();
+  return { x: (e.clientX - box.left) / box.width * PAGE[0], y: (e.clientY - box.top) / box.height * PAGE[1] };
+}
+
+/** Magnifying glass beside the pointer: 70 page units shown 210 wide. */
+function Loupe({ image, at }: { image: string; at: Pt & { snapped: boolean } }) {
+  const size = 210, gap = 30;
+  const x = at.x + gap + size > PAGE[0] ? at.x - gap - size : at.x + gap;
+  const y = at.y - gap - size < 0 ? at.y + gap : at.y - gap - size;
+  const color = at.snapped ? '#1D4ED8' : '#6B7280';
+  return (
+    <g pointerEvents="none">
+      <svg x={x} y={y} width={size} height={size} viewBox={`${at.x - 35} ${at.y - 35} 70 70`}>
+        <rect x={at.x - 35} y={at.y - 35} width={70} height={70} fill="#fff" />
+        <image href={image} width={PAGE[0]} height={PAGE[1]} preserveAspectRatio="none" />
+        <path d={`M${at.x - 9} ${at.y}h18M${at.x} ${at.y - 9}v18`} stroke={color} strokeWidth={0.8} />
+        {at.snapped && <circle cx={at.x} cy={at.y} r={11} fill="none" stroke={color} strokeWidth={1} />}
+      </svg>
+      <rect x={x} y={y} width={size} height={size} fill="none" stroke={color} strokeWidth={3} />
+    </g>
+  );
+}
+
 async function errorText(res: Response): Promise<string> {
   const body = await res.json().catch(() => ({})) as { detail?: unknown };
   const d = body.detail;
@@ -147,6 +183,8 @@ export default function TemplateBuilderPage() {
   const [zeroLast, setZeroLast] = useState(false);
   const [name, setName] = useState('');
   const [image, setImage] = useState('');
+  const [bubbles, setBubbles] = useState<number[][]>([]);
+  const [hover, setHover] = useState<(Pt & { snapped: boolean }) | null>(null);
   const [regions, setRegions] = useState<Region[]>([]);
   const [kind, setKind] = useState<Kind>('mcq');
   const [counts, setCounts] = useState<Record<Kind, number>>({ mcq: 10, tf: 1, sbd: 8, made: 3, cccd: 12, cathi: 2, mactdt: 2, tuchon: 2 });
@@ -187,7 +225,8 @@ export default function TemplateBuilderPage() {
       const fd = new FormData(); fd.append('file', file);
       const res = await requestRaw('/api/v1/custom-forms/align-image', { method: 'POST', body: fd });
       if (!res.ok) { setError(await errorText(res)); return; }
-      const d = await res.json() as { image: string; mime: string };
+      const d = await res.json() as { image: string; mime: string; bubbles?: number[][] };
+      setBubbles(d.bubbles ?? []);
       setImage(`data:${d.mime};base64,${d.image}`);
       if (savedId == null) setRegions([]);      // editing keeps the saved regions
       setFirst(null); changed();
@@ -197,8 +236,8 @@ export default function TemplateBuilderPage() {
 
   function pick(e: React.MouseEvent<SVGSVGElement>) {
     if (used(kind)) return;
-    const box = e.currentTarget.getBoundingClientRect();
-    const p = { x: (e.clientX - box.left) / box.width * PAGE[0], y: (e.clientY - box.top) / box.height * PAGE[1] };
+    const at = snap(pointer(e), bubbles);
+    const p = { x: at.x, y: at.y };
     if (!first) { setFirst(p); setError(''); return; }
     const { rows, cols } = shape(kind, counts[kind], options);
     if ((cols > 1 && p.x - first.x < 8) || (rows > 1 && p.y - first.y < 8)) {
@@ -276,6 +315,7 @@ export default function TemplateBuilderPage() {
             <div style={{ position: 'relative' }}>
               <img src={image} alt="Phiếu đã căn thẳng" style={{ display: 'block', width: '100%' }} />
               <svg viewBox={`0 0 ${PAGE[0]} ${PAGE[1]}`} onClick={pick}
+                onMouseMove={e => setHover(snap(pointer(e), bubbles))} onMouseLeave={() => setHover(null)}
                 style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', cursor: 'crosshair' }}>
                 {numbered.map(({ r, title }) => {
                   const g = grid(r);
@@ -290,6 +330,10 @@ export default function TemplateBuilderPage() {
                   );
                 })}
                 {first && <circle cx={first.x} cy={first.y} r={7} fill="#1D4ED8" />}
+                {hover && !used(kind) && <>
+                  {hover.snapped && <circle cx={hover.x} cy={hover.y} r={13} fill="none" stroke="#1D4ED8" strokeWidth={3} pointerEvents="none" />}
+                  <Loupe image={image} at={hover} />
+                </>}
               </svg>
             </div>
           )}
@@ -332,6 +376,7 @@ export default function TemplateBuilderPage() {
                   </select>
                 </label>
               )}
+              <div style={{ ...note, marginTop: 8 }}>Chỉ cần bấm gần ô tròn: máy tự hút vào đúng tâm (vòng xanh).</div>
               <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, background: '#EFF6FF', fontSize: 14, color: '#1E3A8A' }}>
                 {used(kind) ? `${k.name} đã được đánh dấu.` : !first ? <>Bấm vào giữa <b>{k.first}</b>.</> : <>Bấm vào giữa <b>{k.last}</b>.</>}
                 {first && !used(kind) && (
