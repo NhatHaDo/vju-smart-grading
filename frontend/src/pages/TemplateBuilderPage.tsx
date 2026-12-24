@@ -18,9 +18,11 @@ import { fieldToPayload, type FieldDef, type FieldMeasurement } from './Template
 const PAGE: [number, number] = [1000, 1414];
 
 type Info = 'sbd' | 'made' | 'cccd' | 'cathi' | 'mactdt' | 'tuchon';
-type Kind = 'mcq' | 'tf' | Info;
+type Kind = 'mcq' | 'tf' | 'num' | Info;
 type Pt = { x: number; y: number };
-interface Region { id: number; kind: Kind; rows: number; cols: number; first: Pt; last: Pt }
+/** `num` = a numeric short answer: rows/cols/first/last are the 0–9 grid; `sign`
+ *  and `commas` are the "−" and "," bubbles above it (commas: column indexes). */
+interface Region { id: number; kind: Kind; rows: number; cols: number; first: Pt; last: Pt; sign?: boolean; commas?: number[] }
 
 // Block names the grader already knows for the student-information grids
 const INFO_KEYS: Record<Info, string> = { sbd: 'SoBaoDanh', made: 'MaDe', cccd: 'CCCD', cathi: 'CaThi', mactdt: 'MaCTDT', tuchon: 'TuChon' };
@@ -30,6 +32,7 @@ const digits = (name: string) => ({ name, hint: 'Khung tô số, mỗi cột là
 const KINDS: Record<Kind, { name: string; hint: string; first: string; last: string }> = {
   mcq:    { name: 'Câu trắc nghiệm (A B C D)', hint: 'Bấm một lần được cả dãy khung nằm ngang', first: 'ô đầu tiên (góc trên bên trái)', last: 'ô cuối cùng (góc dưới bên phải)' },
   tf:     { name: 'Câu Đúng / Sai', hint: 'Bấm một lần được cả dãy câu nằm ngang', first: 'ô Đúng ý a của câu đầu', last: 'ô Sai ý d của câu cuối' },
+  num:    { name: 'Câu trả lời bằng số', hint: 'Bấm một lần được cả dãy câu; máy tự tìm ô dấu − và dấu phẩy', first: 'ô số 0 ở cột đầu của câu đầu', last: 'ô số 9 ở cột cuối của câu cuối' },
   sbd:    digits('Số báo danh'),
   made:   digits('Mã đề'),
   cccd:   digits('Số căn cước công dân'),
@@ -41,6 +44,7 @@ const KINDS: Record<Kind, { name: string; hint: string; first: string; last: str
 function shape(kind: Kind, count: number, options: number): { rows: number; cols: number } {
   if (kind === 'mcq') return { rows: count, cols: options };
   if (kind === 'tf') return { rows: 4, cols: 2 };
+  if (kind === 'num') return { rows: 10, cols: 4 };
   return { rows: 10, cols: count };
 }
 
@@ -63,10 +67,11 @@ function overlaps(a: Pick<Region, 'rows' | 'cols' | 'first' | 'last'>, b: Pick<R
 
 /** Numbers the questions in the order the regions were added. */
 function withNumbers(regions: Region[]) {
-  let mcq = 1, tf = 1;
+  let mcq = 1, tf = 1, num = 1;
   return regions.map(r => {
     if (r.kind === 'mcq') { const start = mcq; mcq += r.rows; return { r, start, title: `Trắc nghiệm, câu ${start}–${start + r.rows - 1}` }; }
     if (r.kind === 'tf')  { const n = tf; tf += 1; return { r, start: (n - 1) * 4 + 1, title: `Đúng/Sai, câu ${n}` }; }
+    if (r.kind === 'num') { const n = num; num += 1; return { r, start: n, title: `Trả lời số, câu ${n}` }; }
     return { r, start: 1, title: `${KINDS[r.kind].name}, ${r.cols} cột` };
   });
 }
@@ -78,17 +83,20 @@ function toAreas(regions: Region[], zeroLast: boolean) {
     const def: FieldDef = {
       key: isInfo(r.kind) ? INFO_KEYS[r.kind] : `${r.kind}_${r.id}`,
       label: title, shortLabel: info ? KINDS[r.kind].name : title, group: info ? 'info' : 'mcq',
-      fieldType: info ? 'QTYPE_INT' : r.kind === 'tf' ? 'QTYPE_TRUE_FALSE' : 'QTYPE_MCQ4',
+      fieldType: info ? 'QTYPE_INT' : r.kind === 'tf' ? 'QTYPE_TRUE_FALSE' : r.kind === 'num' ? 'QTYPE_SIGNED_DECIMAL' : 'QTYPE_MCQ4',
+      hasSign: r.sign, decimalPositions: r.commas,
       rows: r.rows, cols: r.cols, color: '#C8102E',
       labelPrefix: r.kind === 'mcq' ? 'q' : r.kind, labelStart: start, includeInAnswerKey: !info,
     };
+    const above = (r.sign ? 1 : 0) + (r.commas?.length ? 1 : 0);
+    const top = r.first.y - above * vgap;
     const fm: FieldMeasurement = {
       box: [
-        Math.max(0, Math.round(r.first.x - hgap / 2)), Math.max(0, Math.round(r.first.y - vgap / 2)),
+        Math.max(0, Math.round(r.first.x - hgap / 2)), Math.max(0, Math.round(top - vgap / 2)),
         Math.min(PAGE[0], Math.round(r.last.x + hgap / 2)), Math.min(PAGE[1], Math.round(r.last.y + vgap / 2)),
       ],
-      origin: [Math.round(r.first.x - size / 2), Math.round(r.first.y - size / 2)],
-      bubbleDimensions: [size, size], hgap, vgap, rows: r.rows, cols: r.cols,
+      origin: [Math.round(r.first.x - size / 2), Math.round(top - size / 2)],
+      bubbleDimensions: [size, size], hgap, vgap, rows: r.rows + above, cols: r.cols,
     };
     const areas = fieldToPayload(def, fm, PAGE);
     // same grid, digits printed 1…9 then 0 (the VJU sheets)
@@ -102,12 +110,24 @@ function fromAreas(areas: Record<string, unknown>[]): { regions: Region[]; zeroL
   const regions: Region[] = [];
   let zeroLast = false;
   for (const [i, a] of areas.entries()) {
+    const group = String(a.compositeGroup ?? '');
+    if (group) {
+      if (!/^num_\d+$/.test(group)) return null;
+      if (a.compositeRole !== 'digits') continue;
+      const origin = a.origin as number[], size = a.bubbleDimensions as number[];
+      const cols = Number(a.physicalCols), hgap = Number(a.labelsGap), vgap = Number(a.bubblesGap);
+      const part = (role: string) => areas.find(x => x.compositeGroup === group && x.compositeRole === role);
+      const first = { x: origin[0] + size[0] / 2, y: origin[1] + size[1] / 2 };
+      regions.push({ id: i + 1, kind: 'num', rows: 10, cols, first, last: { x: first.x + (cols - 1) * hgap, y: first.y + 9 * vgap },
+        sign: !!part('sign'), commas: String(part('decimal')?.bubbleValues ?? '').split(',').filter(Boolean).map(Number) });
+      continue;
+    }
     const key = String(a.blockName ?? '');
     const info = (Object.keys(INFO_KEYS) as Info[]).find(k => INFO_KEYS[k] === key);
     const kind: Kind | undefined = info ?? (/^mcq_\d+$/.test(key) ? 'mcq' : /^tf_\d+$/.test(key) ? 'tf' : undefined);
     const origin = a.origin as number[] | undefined, size = a.bubbleDimensions as number[] | undefined;
     const rows = Number(a.physicalRows), cols = Number(a.physicalCols);
-    if (!kind || a.compositeGroup || !origin || !size || !rows || !cols) return null;
+    if (!kind || !origin || !size || !rows || !cols) return null;
     if (a.fieldType === 'QTYPE_INT_FROM_1') zeroLast = true;
     const hgap = Number(info ? a.labelsGap : a.bubblesGap), vgap = Number(info ? a.bubblesGap : a.labelsGap);
     const first = { x: origin[0] + size[0] / 2, y: origin[1] + size[1] / 2 };
@@ -152,7 +172,25 @@ function Loupe({ image, at }: { image: string; at: Pt & { snapped: boolean } }) 
   );
 }
 
-type Block = { rows: number; cols: number; first: Pt; last: Pt };
+type Block = { rows: number; cols: number; first: Pt; last: Pt; sign?: boolean; commas?: number[] };
+
+/** The "−" bubble (first column only) and "," bubbles in the rows above a digit grid. */
+function aboveGrid(xs: number[], ys: number[], bubbles: number[][]) {
+  const gap = (ys[ys.length - 1] - ys[0]) / (ys.length - 1);
+  const rows = new Map<number, number[]>();   // rows above the grid -> columns with a bubble
+  for (const [x, y] of bubbles) {
+    const up = (ys[0] - y) / gap, col = xs.findIndex(v => Math.abs(v - x) <= 7);
+    if (col >= 0 && up > 0.6 && up < 2.6) rows.set(Math.round(up), [...(rows.get(Math.round(up)) ?? []), col]);
+  }
+  const lines = [...rows.values()];
+  const comma = lines.find(cols => cols.some(c => c > 0));
+  const commas = comma ? [...new Set(comma)].filter(c => c > 0).sort((a, b) => a - b) : [];
+  return {
+    sign: lines.some(cols => cols !== comma && cols.includes(0)),
+    // the grader needs one unbroken run of comma positions
+    commas: commas.length ? Array.from({ length: commas[commas.length - 1] - commas[0] + 1 }, (_, i) => commas[0] + i) : [],
+  };
+}
 
 /** The question/digit blocks between two clicked corners, counted from the
  *  bubbles found on the photo. One pair of clicks may cover a whole row of
@@ -195,17 +233,28 @@ function countGrid(kind: Kind, a: Pt, b: Pt, bubbles: number[][]): Block[] | str
     xs.slice(1).forEach((x, i) => { if (x - xs[i] > narrow * 1.5) parts.push([x]); else parts[parts.length - 1].push(x); });
     const n = parts[0].length;
     if (n < 2 || n > 5 || parts.some(v => v.length !== n)) return `Mỗi câu cần 2 đến 5 ô chọn và các khung phải giống nhau. ${retry}`;
+  } else if (kind === 'num') {
+    if (rows !== 10) return `Cần bấm ô số 0 và ô số 9 (đủ 10 hàng), máy đếm được ${rows} hàng. ${retry}`;
+    // questions are separated by a wider gap than two digit columns
+    const narrow = Math.min(...gapsOf(xs));
+    parts = [xs.slice(0, 1)];
+    xs.slice(1).forEach((x, i) => { if (x - xs[i] > narrow * 1.35) parts.push([x]); else parts[parts.length - 1].push(x); });
+    if (parts.some(v => v.length < 2 || v.length !== parts[0].length)) return `Các câu trả lời số phải có số cột bằng nhau. ${retry}`;
   } else {
     if (differ(gapsOf(xs))) return tooMuch;
     if (rows !== 10 || cols > 12) return `Khung số cần đủ 10 hàng (0 đến 9), máy đếm được ${rows} hàng. ${retry}`;
   }
-  return parts.map(v => ({ rows, cols: v.length, first: { x: v[0], y: ys[0] }, last: { x: v[v.length - 1], y: ys[rows - 1] } }));
+  return parts.map(v => ({
+    rows, cols: v.length, first: { x: v[0], y: ys[0] }, last: { x: v[v.length - 1], y: ys[rows - 1] },
+    ...(kind === 'num' ? aboveGrid(v, ys, bubbles) : {}),
+  }));
 }
 
 /** Short label drawn on the photo, so neighbouring labels don't cover each other. */
 function shortLabel(r: Region, start: number) {
   if (r.kind === 'mcq') return `${start}–${start + r.rows - 1}`;
   if (r.kind === 'tf') return `Đ/S ${(start - 1) / 4 + 1}`;
+  if (r.kind === 'num') return `Số ${start}`;
   return r.kind === 'sbd' ? 'SBD' : r.kind === 'mactdt' ? 'Mã CTĐT' : r.kind === 'cccd' ? 'CCCD' : r.kind === 'tuchon' ? 'Tự chọn' : KINDS[r.kind].name;
 }
 
@@ -226,6 +275,10 @@ async function errorText(res: Response): Promise<string> {
 // Wide screens: the column fits the window, so "Lưu" never needs scrolling to.
 // Narrow screens: it simply follows the photo.
 const PANEL_CSS = `
+  .tpl-hint { display: none; }
+  @media (max-width: 819px) {
+    .tpl-hint { display: block; font-size: 13px; line-height: 1.6; color: #1E3A8A; background: #EFF6FF; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+  }
   .tpl-panel { flex: 1 1 300px; max-width: 380px; display: flex; flex-direction: column; gap: 10px; }
   @media (min-width: 820px) {
     .tpl-panel { position: sticky; top: 12px; max-height: calc(100vh - 182px); }
@@ -251,11 +304,12 @@ export default function TemplateBuilderPage() {
   const [name, setName] = useState(draft?.name ?? '');
   const [image, setImage] = useState(draft?.image ?? '');
   const [bubbles, setBubbles] = useState<number[][]>(draft?.bubbles ?? []);
+  const [zoom, setZoom] = useState(() => (window.innerWidth < 600 ? 2.5 : 1));
   const [manual, setManual] = useState(false);     // type the counts instead of counting bubbles
   const [hover, setHover] = useState<(Pt & { snapped: boolean }) | null>(null);
   const [regions, setRegions] = useState<Region[]>(draft?.regions ?? []);
   const [kind, setKind] = useState<Kind>('mcq');
-  const [counts, setCounts] = useState<Record<Kind, number>>({ mcq: 10, tf: 1, sbd: 8, made: 3, cccd: 12, cathi: 2, mactdt: 2, tuchon: 2 });
+  const [counts, setCounts] = useState<Record<Kind, number>>({ mcq: 10, tf: 1, num: 4, sbd: 8, made: 3, cccd: 12, cathi: 2, mactdt: 2, tuchon: 2 });
   const [countText, setCountText] = useState<string | null>(null);
   const [options, setOptions] = useState(4);
   const [first, setFirst] = useState<Pt | null>(null);
@@ -391,11 +445,11 @@ export default function TemplateBuilderPage() {
       if (!res.ok) { setError(await errorText(res)); return; }
       const d = await res.json() as { answers?: Record<string, unknown>; student_info?: Record<string, unknown>; sheet_match?: number | null };
       if (d.sheet_match != null && d.sheet_match < 0.75) {
-        setError('Ảnh này không khớp với mẫu: máy không tìm đủ ô tròn. Chọn đúng phiếu, chụp thẳng, hoặc kiểm tra lại các khung đã đánh dấu.');
+        setError('Ảnh này không khớp với mẫu: máy không tìm đủ ô tròn. Chụp bằng chế độ quét tài liệu (tờ phiếu kín khung hình), hoặc kiểm tra lại các khung đã đánh dấu.');
         return;
       }
       setTrial(Object.entries({ ...d.student_info, ...d.answers })
-        .map(([k, v]) => [k.replace(/^q(\d+)$/, 'Câu $1').replace(/^tf(\d+)$/, (_, n) => `Đ/S câu ${Math.ceil(Number(n) / 4)}${'abcd'[(Number(n) - 1) % 4]}`).replace('SoBaoDanh', 'Số báo danh').replace('MaDe', 'Mã đề').replace('CaThi', 'Ca thi').replace('MaCTDT', 'Mã CTĐT').replace('TuChon', 'Môn tự chọn'), v ? String(v) : 'trống']));
+        .map(([k, v]) => [k.replace(/^q(\d+)$/, 'Câu $1').replace(/^tf(\d+)$/, (_, n) => `Đ/S câu ${Math.ceil(Number(n) / 4)}${'abcd'[(Number(n) - 1) % 4]}`).replace(/^num_(\d+)$/, (_, id) => `Số câu ${numbered.find(x => x.r.id === Number(id))?.start ?? id}`).replace('SoBaoDanh', 'Số báo danh').replace('MaDe', 'Mã đề').replace('CaThi', 'Ca thi').replace('MaCTDT', 'Mã CTĐT').replace('TuChon', 'Môn tự chọn'), v ? String(v) : 'trống']));
     } catch { setError('Không chấm được ảnh này.'); }
     finally { setBusy(''); }
   }
@@ -419,11 +473,23 @@ export default function TemplateBuilderPage() {
             <Card style={{ padding: 32, textAlign: 'center' }}>
               <div style={stepTitle}>1. Chọn ảnh phiếu trống hoặc phiếu mẫu</div>
               {savedId != null && regions.length > 0 && <div style={{ ...note, marginBottom: 8 }}>Chọn lại ảnh phiếu để thấy các khung đã đánh dấu.</div>}
-              <div style={{ ...note, marginBottom: 14 }}>Ảnh JPG hoặc PNG, chụp thẳng, thấy đủ 4 góc phiếu.</div>
+              <div style={{ ...note, marginBottom: 14 }}>Ảnh JPG hoặc PNG. Nên dùng chế độ quét tài liệu của điện thoại: tờ phiếu kín khung hình, đủ 4 góc, không lẫn mặt bàn.</div>
               <input type="file" accept="image/jpeg,image/png" onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
             </Card>
           ) : (
-            <div style={{ position: 'relative' }}>
+            <>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+              <span style={note}>Phóng to:</span>
+              {[1, 1.5, 2.5].map(z => (
+                <Button key={z} size="sm" variant={zoom === z ? 'primary' : 'secondary'} onClick={() => setZoom(z)}>{z === 1 ? 'Vừa màn hình' : `${z}×`}</Button>
+              ))}
+            </div>
+            <div className="tpl-hint">
+              {used(kind) ? `${k.name} đã được đánh dấu.` : <>{k.name}: bấm <b>{first ? k.last : k.first}</b></>}
+              {first && <button type="button" onClick={() => { setFirst(null); setError(''); }} style={{ marginLeft: 8, font: 'inherit', background: '#fff', border: '1px solid #93C5FD', borderRadius: 6 }}>Bỏ điểm vừa bấm</button>}
+            </div>
+            <div style={zoom > 1 ? { overflow: 'auto', maxHeight: '70vh', border: '1px solid #E5E7EB' } : undefined}>
+            <div style={{ position: 'relative', width: `${zoom * 100}%` }}>
               <img src={image} alt="Phiếu đã căn thẳng" style={{ display: 'block', width: '100%' }} />
               <svg viewBox={`0 0 ${PAGE[0]} ${PAGE[1]}`} onClick={pick}
                 onPointerMove={e => setHover(e.pointerType === 'mouse' ? snap(pointer(e), bubbles) : null)} onPointerLeave={() => setHover(null)}
@@ -435,8 +501,11 @@ export default function TemplateBuilderPage() {
                       {Array.from({ length: r.rows * r.cols }, (_, i) => (
                         <circle key={i} cx={r.first.x + (i % r.cols) * g.hgap} cy={r.first.y + Math.floor(i / r.cols) * g.vgap} r={g.size / 2} />
                       ))}
+                      {[...(r.commas ?? []).map(c => [c, 1]), ...(r.sign ? [[0, r.commas?.length ? 2 : 1]] : [])].map(([c, up]) => (
+                        <circle key={`h${c}-${up}`} cx={r.first.x + c * g.hgap} cy={r.first.y - up * g.vgap} r={g.size / 2} />
+                      ))}
                       <text x={Math.min(PAGE[0] - 45, Math.max(45, (r.first.x + r.last.x) / 2))} textAnchor="middle"
-                        y={r.first.y - g.size} fill="#C8102E" stroke="#fff" strokeWidth={5} paintOrder="stroke" fontSize={18} fontWeight={700}>{shortLabel(r, start)}</text>
+                        y={r.first.y - g.size - g.vgap * ((r.sign ? 1 : 0) + (r.commas?.length ? 1 : 0))} fill="#C8102E" stroke="#fff" strokeWidth={5} paintOrder="stroke" fontSize={18} fontWeight={700}>{shortLabel(r, start)}</text>
                     </g>
                   );
                 })}
@@ -447,6 +516,8 @@ export default function TemplateBuilderPage() {
                 </>}
               </svg>
             </div>
+            </div>
+            </>
           )}
         </div>
 
@@ -474,7 +545,7 @@ export default function TemplateBuilderPage() {
                   Tự nhập số câu / số cột (khi máy đếm sai)
                 </label>
               )}
-              {(manual || bubbles.length === 0) && kind !== 'tf' && (
+              {(manual || bubbles.length === 0) && kind !== 'tf' && kind !== 'num' && (
                 <label style={{ ...note, display: 'block', marginTop: 8 }}>{kind === 'mcq' ? 'Khung có bao nhiêu câu?' : 'Có bao nhiêu chữ số?'}
                   <input type="number" min={1} max={maxCount} style={input} value={countText ?? counts[kind]}
                     onChange={e => setCount(e.target.value)} onBlur={() => setCountText(null)} />
@@ -494,10 +565,6 @@ export default function TemplateBuilderPage() {
                     <Button size="sm" variant="secondary" onClick={() => { setFirst(null); setError(''); }}>Bấm nhầm? Bỏ điểm vừa bấm</Button>
                   </div>
                 )}
-              </div>
-              <div style={{ ...note, marginTop: 6 }}>
-                Phiếu có câu trả lời bằng số? <button type="button" onClick={() => navigate('/app/template-coordinate?manual=1')}
-                  style={{ border: 'none', background: 'none', padding: 0, color: '#C8102E', cursor: 'pointer', font: 'inherit', textDecoration: 'underline' }}>Dùng cách đo thủ công</button>
               </div>
 
               <label style={{ ...note, display: 'block', marginTop: 8 }}>{savedId == null ? 'Đổi ảnh khác (xoá các khung đã đánh dấu)' : 'Đổi ảnh khác'}
