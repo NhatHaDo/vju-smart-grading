@@ -11,6 +11,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import Button from '../components/common/Button';
 import Card from '../components/common/Card';
 import PageHeader from '../components/layout/PageHeader';
+import { useAuth } from '../app/providers';
 import { customFormsApi, requestRaw } from '../services/apiClient';
 import { fieldToPayload, type FieldDef, type FieldMeasurement } from './TemplateCoordinatePage';
 
@@ -27,8 +28,8 @@ const isInfo = (k: Kind): k is Info => k in INFO_KEYS;
 
 const digits = (name: string) => ({ name, hint: 'Khung tô số, mỗi cột là một chữ số', first: 'ô tròn trên cùng của cột đầu', last: 'ô tròn dưới cùng của cột cuối' });
 const KINDS: Record<Kind, { name: string; hint: string; first: string; last: string }> = {
-  mcq:    { name: 'Câu trắc nghiệm (A B C D)', hint: 'Mỗi lần đánh dấu một khung câu hỏi liền nhau', first: 'ô A của câu đầu tiên', last: 'ô D (ô ngoài cùng) của câu cuối' },
-  tf:     { name: 'Câu Đúng / Sai', hint: 'Mỗi lần một câu, gồm 4 ý a, b, c, d', first: 'ô Đúng của ý a', last: 'ô Sai của ý d' },
+  mcq:    { name: 'Câu trắc nghiệm (A B C D)', hint: 'Bấm một lần được cả dãy khung nằm ngang', first: 'ô đầu tiên (góc trên bên trái)', last: 'ô cuối cùng (góc dưới bên phải)' },
+  tf:     { name: 'Câu Đúng / Sai', hint: 'Bấm một lần được cả dãy câu nằm ngang', first: 'ô Đúng ý a của câu đầu', last: 'ô Sai ý d của câu cuối' },
   sbd:    digits('Số báo danh'),
   made:   digits('Mã đề'),
   cccd:   digits('Số căn cước công dân'),
@@ -151,9 +152,12 @@ function Loupe({ image, at }: { image: string; at: Pt & { snapped: boolean } }) 
   );
 }
 
-/** Rows and columns of the bubbles between two clicked corners, counted from the
- *  bubbles found on the photo. A string is the reason it can't be used. */
-function countGrid(kind: Kind, a: Pt, b: Pt, bubbles: number[][]): { rows: number; cols: number; first: Pt; last: Pt } | string {
+type Block = { rows: number; cols: number; first: Pt; last: Pt };
+
+/** The question/digit blocks between two clicked corners, counted from the
+ *  bubbles found on the photo. One pair of clicks may cover a whole row of
+ *  answer boxes. A string is the reason it can't be used. */
+function countGrid(kind: Kind, a: Pt, b: Pt, bubbles: number[][]): Block[] | string {
   const inside = bubbles.filter(([x, y]) => x >= Math.min(a.x, b.x) - 7 && x <= Math.max(a.x, b.x) + 7
     && y >= Math.min(a.y, b.y) - 7 && y <= Math.max(a.y, b.y) + 7);
   // positions shared by many bubbles: the columns (axis 0) or rows (axis 1)
@@ -164,22 +168,51 @@ function countGrid(kind: Kind, a: Pt, b: Pt, bubbles: number[][]): { rows: numbe
       if (g && v - g[g.length - 1] <= 8) g.push(v); else groups.push([v]);
     });
     const most = Math.max(0, ...groups.map(g => g.length));
-    return groups.filter(g => g.length >= most * 0.3).map(g => g.reduce((m, n) => m + n, 0) / g.length);
+    return groups.filter(g => g.length >= most * 0.4).map(g => g.reduce((m, n) => m + n, 0) / g.length);
   };
   const xs = lines(0), ys = lines(1);
   const cols = xs.length, rows = ys.length;
-  const uneven = (v: number[]) => {
-    const gaps = v.slice(1).map((n, i) => n - v[i]);
+  const gapsOf = (v: number[]) => v.slice(1).map((n, i) => n - v[i]);
+  const differ = (gaps: number[]) => {
     const mid = [...gaps].sort((m, n) => m - n)[Math.floor(gaps.length / 2)];
     return gaps.some(g => g < mid * 0.7 || g > mid * 1.3);
   };
   const retry = 'Bấm lại, hoặc chọn "Tự nhập số câu / số cột".';
+  const tooMuch = `Hai điểm đang gộp những khung không giống nhau. ${retry}`;
   if (!rows || !cols || inside.length < rows * cols * 0.75) return `Máy không đếm được các ô trong khung này. ${retry}`;
-  if (uneven(xs) || uneven(ys)) return `Hai điểm đang gộp nhiều khung lại. Chỉ đánh dấu một khung. ${retry}`;
-  if (kind === 'tf' && (rows !== 4 || cols !== 2)) return `Một câu Đúng/Sai cần 4 hàng và 2 cột, máy đếm được ${rows} hàng, ${cols} cột. ${retry}`;
-  if (kind === 'mcq' && (cols < 2 || cols > 5)) return `Mỗi câu cần 2 đến 5 ô chọn, máy đếm được ${cols}. ${retry}`;
-  if (isInfo(kind) && (rows !== 10 || cols > 12)) return `Khung số cần đủ 10 hàng (0 đến 9), máy đếm được ${rows} hàng. ${retry}`;
-  return { rows, cols, first: { x: xs[0], y: ys[0] }, last: { x: xs[cols - 1], y: ys[rows - 1] } };
+  if (differ(gapsOf(ys))) return tooMuch;
+
+  // columns of each block, left to right
+  let parts: number[][] = [xs];
+  if (kind === 'tf') {
+    if (rows !== 4 || cols % 2) return `Câu Đúng/Sai cần 4 hàng và 2 cột mỗi câu, máy đếm được ${rows} hàng, ${cols} cột. ${retry}`;
+    parts = Array.from({ length: cols / 2 }, (_, i) => xs.slice(i * 2, i * 2 + 2));
+    if (differ(parts.map(v => v[1] - v[0]))) return tooMuch;
+  } else if (kind === 'mcq') {
+    // a much wider gap than between two options separates two answer boxes
+    const narrow = Math.min(...gapsOf(xs));
+    parts = [xs.slice(0, 1)];
+    xs.slice(1).forEach((x, i) => { if (x - xs[i] > narrow * 1.5) parts.push([x]); else parts[parts.length - 1].push(x); });
+    const n = parts[0].length;
+    if (n < 2 || n > 5 || parts.some(v => v.length !== n)) return `Mỗi câu cần 2 đến 5 ô chọn và các khung phải giống nhau. ${retry}`;
+  } else {
+    if (differ(gapsOf(xs))) return tooMuch;
+    if (rows !== 10 || cols > 12) return `Khung số cần đủ 10 hàng (0 đến 9), máy đếm được ${rows} hàng. ${retry}`;
+  }
+  return parts.map(v => ({ rows, cols: v.length, first: { x: v[0], y: ys[0] }, last: { x: v[v.length - 1], y: ys[rows - 1] } }));
+}
+
+/** Short label drawn on the photo, so neighbouring labels don't cover each other. */
+function shortLabel(r: Region, start: number) {
+  if (r.kind === 'mcq') return `${start}–${start + r.rows - 1}`;
+  if (r.kind === 'tf') return `Đ/S ${(start - 1) / 4 + 1}`;
+  return r.kind === 'sbd' ? 'SBD' : r.kind === 'mactdt' ? 'Mã CTĐT' : r.kind === 'cccd' ? 'CCCD' : r.kind === 'tuchon' ? 'Tự chọn' : KINDS[r.kind].name;
+}
+
+/** An unsaved new template survives leaving the page or reloading it. */
+interface Draft { name: string; image: string; bubbles: number[][]; regions: Region[]; zeroLast: boolean }
+function readDraft(key: string): Draft | null {
+  try { return JSON.parse(sessionStorage.getItem(key) ?? 'null') as Draft | null; } catch { return null; }
 }
 
 async function errorText(res: Response): Promise<string> {
@@ -211,13 +244,16 @@ export default function TemplateBuilderPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const editId = Number(params.get('templateId')) || null;
-  const [zeroLast, setZeroLast] = useState(false);
-  const [name, setName] = useState('');
-  const [image, setImage] = useState('');
-  const [bubbles, setBubbles] = useState<number[][]>([]);
+  const { user } = useAuth();
+  const draftKey = `tpl-draft-${user?.id ?? ''}`;
+  const [draft] = useState(() => (editId ? null : readDraft(draftKey)));
+  const [zeroLast, setZeroLast] = useState(draft?.zeroLast ?? false);
+  const [name, setName] = useState(draft?.name ?? '');
+  const [image, setImage] = useState(draft?.image ?? '');
+  const [bubbles, setBubbles] = useState<number[][]>(draft?.bubbles ?? []);
   const [manual, setManual] = useState(false);     // type the counts instead of counting bubbles
   const [hover, setHover] = useState<(Pt & { snapped: boolean }) | null>(null);
-  const [regions, setRegions] = useState<Region[]>([]);
+  const [regions, setRegions] = useState<Region[]>(draft?.regions ?? []);
   const [kind, setKind] = useState<Kind>('mcq');
   const [counts, setCounts] = useState<Record<Kind, number>>({ mcq: 10, tf: 1, sbd: 8, made: 3, cccd: 12, cathi: 2, mactdt: 2, tuchon: 2 });
   const [countText, setCountText] = useState<string | null>(null);
@@ -241,6 +277,27 @@ export default function TemplateBuilderPage() {
   const used = (k: Kind) => isInfo(k) && regions.some(r => r.kind === k);
   const changed = () => { setDirty(true); setTrial(null); setError(''); };
 
+  useEffect(() => {
+    if (editId) return;
+    try {
+      if (image && savedId == null) sessionStorage.setItem(draftKey, JSON.stringify({ name, image, bubbles, regions, zeroLast }));
+      else sessionStorage.removeItem(draftKey);
+    } catch { /* storage full or blocked: the page still works */ }
+  }, [editId, savedId, draftKey, name, image, bubbles, regions, zeroLast]);
+
+  const unsaved = savedId != null && dirty;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
+
+  function startOver() {
+    if (!window.confirm('Bỏ ảnh và các khung đang đánh dấu để làm lại?')) return;
+    setImage(''); setBubbles([]); setRegions([]); setName(''); setFirst(null); setHover(null); setError('');
+  }
+
   // "Sửa": bring back the saved regions; the photo isn't stored, so it is chosen again
   useEffect(() => {
     if (!editId) return;
@@ -258,6 +315,14 @@ export default function TemplateBuilderPage() {
       const res = await requestRaw('/api/v1/custom-forms/align-image', { method: 'POST', body: fd });
       if (!res.ok) { setError(await errorText(res)); return; }
       const d = await res.json() as { image: string; mime: string; bubbles?: number[][] };
+      // a real sheet has bubbles lined up in rows and columns; noise doesn't
+      const all = d.bubbles ?? [];
+      const lined = all.filter(([x, y]) => all.filter(b => Math.abs(b[1] - y) <= 4).length >= 4
+        && all.filter(b => Math.abs(b[0] - x) <= 4).length >= 4);
+      if (lined.length < 20) {
+        setError('Không thấy ô tròn nào trên ảnh này. Chọn ảnh phiếu trắc nghiệm, chụp thẳng và đủ sáng.');
+        return;
+      }
       setBubbles(d.bubbles ?? []);
       setImage(`data:${d.mime};base64,${d.image}`);
       if (savedId == null) setRegions([]);      // editing keeps the saved regions
@@ -271,25 +336,28 @@ export default function TemplateBuilderPage() {
     const at = snap(pointer(e), bubbles);
     const p = { x: at.x, y: at.y };
     if (!first) { setFirst(p); setError(''); return; }
-    let found: { rows: number; cols: number; first: Pt; last: Pt };
+    let found: Block[];
     if (manual || bubbles.length === 0) {
       const { rows, cols } = shape(kind, counts[kind], options);
       if ((cols > 1 && p.x - first.x < 8) || (rows > 1 && p.y - first.y < 8)) {
         setError(`Điểm thứ hai phải là ${KINDS[kind].last}, nằm phía dưới, bên phải điểm đầu. Bấm lại.`);
         return;
       }
-      found = { rows, cols, first, last: p };
+      found = [{ rows, cols, first, last: p }];
     } else {
       const counted = countGrid(kind, first, p, bubbles);
       if (typeof counted === 'string') { setError(counted); setFirst(null); return; }
       found = counted;
     }
-    if (regions.some(r => overlaps(r, found))) {
+    if (found.some(f => regions.some(r => overlaps(r, f)))) {
       setError('Khung này đè lên một khung đã đánh dấu. Bấm lại chỗ khác, hoặc xoá khung cũ trước.');
       setFirst(null);
       return;
     }
-    setRegions(rs => [...rs, { id: Math.max(0, ...rs.map(r => r.id)) + 1, kind, ...found }]);
+    setRegions(rs => {
+      const next = Math.max(0, ...rs.map(r => r.id)) + 1;
+      return [...rs, ...found.map((f, i) => ({ id: next + i, kind, ...f }))];
+    });
     setFirst(null); changed();
   }
 
@@ -338,7 +406,10 @@ export default function TemplateBuilderPage() {
   return (
     <div>
       <PageHeader title={editId ? 'Sửa mẫu phiếu' : 'Tạo mẫu phiếu'} subtitle="Tải ảnh phiếu, đánh dấu các khung tô, rồi lưu."
-        actions={<Button size="sm" variant="secondary" onClick={() => navigate('/app/templates')}>Danh sách mẫu</Button>} />
+        actions={<>
+          {!editId && image && <Button size="sm" variant="secondary" onClick={startOver}>Làm lại từ đầu</Button>}
+          <Button size="sm" variant="secondary" onClick={() => { if (!unsaved || window.confirm('Thay đổi chưa lưu. Vẫn rời trang?')) navigate('/app/templates'); }}>Danh sách mẫu</Button>
+        </>} />
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, padding: 16, alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 420px', maxWidth: 760, minWidth: 0 }}>
@@ -346,7 +417,7 @@ export default function TemplateBuilderPage() {
           {busy && <div style={{ ...note, marginBottom: 10 }}>{busy}</div>}
           {!image ? (
             <Card style={{ padding: 32, textAlign: 'center' }}>
-              <div style={stepTitle}>Chọn ảnh phiếu trống hoặc phiếu mẫu</div>
+              <div style={stepTitle}>1. Chọn ảnh phiếu trống hoặc phiếu mẫu</div>
               {savedId != null && regions.length > 0 && <div style={{ ...note, marginBottom: 8 }}>Chọn lại ảnh phiếu để thấy các khung đã đánh dấu.</div>}
               <div style={{ ...note, marginBottom: 14 }}>Ảnh JPG hoặc PNG, chụp thẳng, thấy đủ 4 góc phiếu.</div>
               <input type="file" accept="image/jpeg,image/png" onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
@@ -355,17 +426,17 @@ export default function TemplateBuilderPage() {
             <div style={{ position: 'relative' }}>
               <img src={image} alt="Phiếu đã căn thẳng" style={{ display: 'block', width: '100%' }} />
               <svg viewBox={`0 0 ${PAGE[0]} ${PAGE[1]}`} onClick={pick}
-                onMouseMove={e => setHover(snap(pointer(e), bubbles))} onMouseLeave={() => setHover(null)}
+                onPointerMove={e => setHover(e.pointerType === 'mouse' ? snap(pointer(e), bubbles) : null)} onPointerLeave={() => setHover(null)}
                 style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', cursor: 'crosshair' }}>
-                {numbered.map(({ r, title }) => {
+                {numbered.map(({ r, start }) => {
                   const g = grid(r);
                   return (
                     <g key={r.id} fill="none" stroke="#C8102E" strokeWidth={2}>
                       {Array.from({ length: r.rows * r.cols }, (_, i) => (
                         <circle key={i} cx={r.first.x + (i % r.cols) * g.hgap} cy={r.first.y + Math.floor(i / r.cols) * g.vgap} r={g.size / 2} />
                       ))}
-                      <text x={r.first.x > 700 ? r.last.x + g.size / 2 : r.first.x - g.size / 2} textAnchor={r.first.x > 700 ? 'end' : 'start'}
-                        y={r.first.y - g.size} fill="#C8102E" stroke="#fff" strokeWidth={5} paintOrder="stroke" fontSize={18} fontWeight={700}>{title}</text>
+                      <text x={Math.min(PAGE[0] - 45, Math.max(45, (r.first.x + r.last.x) / 2))} textAnchor="middle"
+                        y={r.first.y - g.size} fill="#C8102E" stroke="#fff" strokeWidth={5} paintOrder="stroke" fontSize={18} fontWeight={700}>{shortLabel(r, start)}</text>
                     </g>
                   );
                 })}
@@ -381,15 +452,9 @@ export default function TemplateBuilderPage() {
 
         <style>{PANEL_CSS}</style>
         <div className="tpl-panel">
-          <Card style={{ padding: 12, flexShrink: 0 }}>
-            <div style={stepTitle}>1. Tên mẫu</div>
-            <input style={{ ...input, marginTop: 0 }} value={name} maxLength={100} placeholder="Ví dụ: Phiếu giữa kỳ Toán"
-              onChange={e => { setName(e.target.value); setDirty(true); }} />
-          </Card>
-
           {image && (
             <Card className="tpl-marks" style={{ padding: 12 }}>
-              <div style={stepTitle}>2. Đánh dấu từng khung trên phiếu</div>
+              <div style={stepTitle}>2. Đánh dấu các khung trên phiếu</div>
               <div style={{ ...note, marginBottom: 6 }}>Khung này là gì?</div>
               <select aria-label="Loại khung" style={input} value={kind} onChange={e => { setKind(e.target.value as Kind); setCountText(null); setFirst(null); setError(''); }}>
                 {(Object.keys(KINDS) as Kind[]).map(x => <option key={x} value={x}>{KINDS[x].name}</option>)}
@@ -422,7 +487,6 @@ export default function TemplateBuilderPage() {
                   </select>
                 </label>
               )}
-              <div style={{ ...note, marginTop: 8 }}>Bấm gần ô đầu và ô cuối của khung: máy tự hút vào tâm và tự đếm số câu, số cột.</div>
               <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, background: '#EFF6FF', fontSize: 14, color: '#1E3A8A' }}>
                 {used(kind) ? `${k.name} đã được đánh dấu.` : !first ? <>Bấm vào giữa <b>{k.first}</b>.</> : <>Bấm vào giữa <b>{k.last}</b>.</>}
                 {first && !used(kind) && (
@@ -436,12 +500,6 @@ export default function TemplateBuilderPage() {
                   style={{ border: 'none', background: 'none', padding: 0, color: '#C8102E', cursor: 'pointer', font: 'inherit', textDecoration: 'underline' }}>Dùng cách đo thủ công</button>
               </div>
 
-              {numbered.map(({ r, title }) => (
-                <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 0', borderBottom: '1px solid #F3F4F6', fontSize: 13 }}>
-                  <span>{title}{r.kind === 'mcq' ? `, ${r.cols} ô chọn` : ''}</span>
-                  <Button size="sm" variant="secondary" onClick={() => { setRegions(rs => rs.filter(x => x.id !== r.id)); changed(); }}>Xoá</Button>
-                </div>
-              ))}
               <label style={{ ...note, display: 'block', marginTop: 8 }}>{savedId == null ? 'Đổi ảnh khác (xoá các khung đã đánh dấu)' : 'Đổi ảnh khác'}
                 <input type="file" accept="image/jpeg,image/png" style={input} onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
               </label>
@@ -450,7 +508,18 @@ export default function TemplateBuilderPage() {
 
           {regions.length > 0 && (
             <Card style={{ padding: 12, flexShrink: 0 }}>
-              <div style={stepTitle}>3. Lưu và chấm thử</div>
+              <div style={stepTitle}>3. Đặt tên và lưu</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 104, overflowY: 'auto', marginBottom: 8 }}>
+                {numbered.map(({ r, title }) => (
+                  <button key={r.id} type="button" aria-label={`Xoá ${title}`} title={`Xoá ${title}`}
+                    onClick={() => { setRegions(rs => rs.filter(x => x.id !== r.id)); changed(); }}
+                    style={{ border: '1px solid #E5E7EB', borderRadius: 999, background: '#F9FAFB', padding: '4px 10px', fontSize: 12.5, fontFamily: 'inherit', cursor: 'pointer', color: '#374151' }}>
+                    {r.kind === 'mcq' ? `Câu ${title.split('câu ')[1]} (${r.cols} ô)` : title} <span style={{ color: '#C8102E', fontWeight: 700 }}>×</span>
+                  </button>
+                ))}
+              </div>
+              <input aria-label="Tên mẫu" style={{ ...input, marginTop: 0, marginBottom: 8 }} value={name} maxLength={100} placeholder="Tên mẫu, ví dụ: Phiếu giữa kỳ Toán"
+                onChange={e => { setName(e.target.value); setDirty(true); }} />
               <Button onClick={save} disabled={!!busy}>{savedId == null ? 'Lưu mẫu' : 'Lưu thay đổi'}</Button>
               {savedId != null && !dirty && (
                 <>
