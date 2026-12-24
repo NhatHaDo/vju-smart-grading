@@ -334,6 +334,11 @@ export default function TemplateBuilderPage() {
               )}
               <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, background: '#EFF6FF', fontSize: 14, color: '#1E3A8A' }}>
                 {used(kind) ? `${k.name} đã được đánh dấu.` : !first ? <>Bấm vào giữa <b>{k.first}</b>.</> : <>Bấm vào giữa <b>{k.last}</b>.</>}
+                {first && !used(kind) && (
+                  <div style={{ marginTop: 6 }}>
+                    <Button size="sm" variant="secondary" onClick={() => { setFirst(null); setError(''); }}>Bấm nhầm? Bỏ điểm vừa bấm</Button>
+                  </div>
+                )}
               </div>
               <div style={{ ...note, marginTop: 6 }}>
                 Phiếu có câu trả lời bằng số? <button type="button" onClick={() => navigate('/app/template-coordinate?manual=1')}
