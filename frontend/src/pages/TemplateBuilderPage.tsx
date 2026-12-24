@@ -445,7 +445,7 @@ export default function TemplateBuilderPage() {
       if (!res.ok) { setError(await errorText(res)); return; }
       const d = await res.json() as { answers?: Record<string, unknown>; student_info?: Record<string, unknown>; sheet_match?: number | null };
       if (d.sheet_match != null && d.sheet_match < 0.75) {
-        setError('Ảnh này không khớp với mẫu: máy không tìm đủ ô tròn. Chụp bằng chế độ quét tài liệu (tờ phiếu kín khung hình), hoặc kiểm tra lại các khung đã đánh dấu.');
+        setError('Ảnh này không khớp với mẫu: máy không tìm đủ ô tròn. Chụp thẳng, thấy trọn tờ phiếu với đủ 4 góc, hoặc kiểm tra lại các khung đã đánh dấu.');
         return;
       }
       setTrial(Object.entries({ ...d.student_info, ...d.answers })
@@ -473,7 +473,7 @@ export default function TemplateBuilderPage() {
             <Card style={{ padding: 32, textAlign: 'center' }}>
               <div style={stepTitle}>1. Chọn ảnh phiếu trống hoặc phiếu mẫu</div>
               {savedId != null && regions.length > 0 && <div style={{ ...note, marginBottom: 8 }}>Chọn lại ảnh phiếu để thấy các khung đã đánh dấu.</div>}
-              <div style={{ ...note, marginBottom: 14 }}>Ảnh JPG hoặc PNG. Nên dùng chế độ quét tài liệu của điện thoại: tờ phiếu kín khung hình, đủ 4 góc, không lẫn mặt bàn.</div>
+              <div style={{ ...note, marginBottom: 14 }}>Ảnh JPG hoặc PNG, chụp thẳng, đủ sáng, thấy trọn tờ phiếu với đủ 4 góc.</div>
               <input type="file" accept="image/jpeg,image/png" onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
             </Card>
           ) : (
