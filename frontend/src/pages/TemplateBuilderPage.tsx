@@ -151,6 +151,37 @@ function Loupe({ image, at }: { image: string; at: Pt & { snapped: boolean } }) 
   );
 }
 
+/** Rows and columns of the bubbles between two clicked corners, counted from the
+ *  bubbles found on the photo. A string is the reason it can't be used. */
+function countGrid(kind: Kind, a: Pt, b: Pt, bubbles: number[][]): { rows: number; cols: number; first: Pt; last: Pt } | string {
+  const inside = bubbles.filter(([x, y]) => x >= Math.min(a.x, b.x) - 7 && x <= Math.max(a.x, b.x) + 7
+    && y >= Math.min(a.y, b.y) - 7 && y <= Math.max(a.y, b.y) + 7);
+  // positions shared by many bubbles: the columns (axis 0) or rows (axis 1)
+  const lines = (axis: 0 | 1) => {
+    const groups: number[][] = [];
+    inside.map(p => p[axis]).sort((m, n) => m - n).forEach(v => {
+      const g = groups[groups.length - 1];
+      if (g && v - g[g.length - 1] <= 8) g.push(v); else groups.push([v]);
+    });
+    const most = Math.max(0, ...groups.map(g => g.length));
+    return groups.filter(g => g.length >= most * 0.3).map(g => g.reduce((m, n) => m + n, 0) / g.length);
+  };
+  const xs = lines(0), ys = lines(1);
+  const cols = xs.length, rows = ys.length;
+  const uneven = (v: number[]) => {
+    const gaps = v.slice(1).map((n, i) => n - v[i]);
+    const mid = [...gaps].sort((m, n) => m - n)[Math.floor(gaps.length / 2)];
+    return gaps.some(g => g < mid * 0.7 || g > mid * 1.3);
+  };
+  const retry = 'Bấm lại, hoặc chọn "Tự nhập số câu / số cột".';
+  if (!rows || !cols || inside.length < rows * cols * 0.75) return `Máy không đếm được các ô trong khung này. ${retry}`;
+  if (uneven(xs) || uneven(ys)) return `Hai điểm đang gộp nhiều khung lại. Chỉ đánh dấu một khung. ${retry}`;
+  if (kind === 'tf' && (rows !== 4 || cols !== 2)) return `Một câu Đúng/Sai cần 4 hàng và 2 cột, máy đếm được ${rows} hàng, ${cols} cột. ${retry}`;
+  if (kind === 'mcq' && (cols < 2 || cols > 5)) return `Mỗi câu cần 2 đến 5 ô chọn, máy đếm được ${cols}. ${retry}`;
+  if (isInfo(kind) && (rows !== 10 || cols > 12)) return `Khung số cần đủ 10 hàng (0 đến 9), máy đếm được ${rows} hàng. ${retry}`;
+  return { rows, cols, first: { x: xs[0], y: ys[0] }, last: { x: xs[cols - 1], y: ys[rows - 1] } };
+}
+
 async function errorText(res: Response): Promise<string> {
   const body = await res.json().catch(() => ({})) as { detail?: unknown };
   const d = body.detail;
@@ -184,6 +215,7 @@ export default function TemplateBuilderPage() {
   const [name, setName] = useState('');
   const [image, setImage] = useState('');
   const [bubbles, setBubbles] = useState<number[][]>([]);
+  const [manual, setManual] = useState(false);     // type the counts instead of counting bubbles
   const [hover, setHover] = useState<(Pt & { snapped: boolean }) | null>(null);
   const [regions, setRegions] = useState<Region[]>([]);
   const [kind, setKind] = useState<Kind>('mcq');
@@ -239,17 +271,25 @@ export default function TemplateBuilderPage() {
     const at = snap(pointer(e), bubbles);
     const p = { x: at.x, y: at.y };
     if (!first) { setFirst(p); setError(''); return; }
-    const { rows, cols } = shape(kind, counts[kind], options);
-    if ((cols > 1 && p.x - first.x < 8) || (rows > 1 && p.y - first.y < 8)) {
-      setError(`Điểm thứ hai phải là ${KINDS[kind].last}, nằm phía dưới, bên phải điểm đầu. Bấm lại.`);
-      return;
+    let found: { rows: number; cols: number; first: Pt; last: Pt };
+    if (manual || bubbles.length === 0) {
+      const { rows, cols } = shape(kind, counts[kind], options);
+      if ((cols > 1 && p.x - first.x < 8) || (rows > 1 && p.y - first.y < 8)) {
+        setError(`Điểm thứ hai phải là ${KINDS[kind].last}, nằm phía dưới, bên phải điểm đầu. Bấm lại.`);
+        return;
+      }
+      found = { rows, cols, first, last: p };
+    } else {
+      const counted = countGrid(kind, first, p, bubbles);
+      if (typeof counted === 'string') { setError(counted); setFirst(null); return; }
+      found = counted;
     }
-    if (regions.some(r => overlaps(r, { rows, cols, first, last: p }))) {
+    if (regions.some(r => overlaps(r, found))) {
       setError('Khung này đè lên một khung đã đánh dấu. Bấm lại chỗ khác, hoặc xoá khung cũ trước.');
       setFirst(null);
       return;
     }
-    setRegions(rs => [...rs, { id: Math.max(0, ...rs.map(r => r.id)) + 1, kind, rows, cols, first, last: p }]);
+    setRegions(rs => [...rs, { id: Math.max(0, ...rs.map(r => r.id)) + 1, kind, ...found }]);
     setFirst(null); changed();
   }
 
@@ -363,20 +403,26 @@ export default function TemplateBuilderPage() {
                   </select>
                 </label>
               )}
-              {kind !== 'tf' && (
+              {bubbles.length > 0 && (
+                <label style={{ ...note, display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={manual} onChange={e => { setManual(e.target.checked); setFirst(null); setError(''); }} />
+                  Tự nhập số câu / số cột (khi máy đếm sai)
+                </label>
+              )}
+              {(manual || bubbles.length === 0) && kind !== 'tf' && (
                 <label style={{ ...note, display: 'block', marginTop: 8 }}>{kind === 'mcq' ? 'Khung có bao nhiêu câu?' : 'Có bao nhiêu chữ số?'}
                   <input type="number" min={1} max={maxCount} style={input} value={countText ?? counts[kind]}
                     onChange={e => setCount(e.target.value)} onBlur={() => setCountText(null)} />
                 </label>
               )}
-              {kind === 'mcq' && (
+              {(manual || bubbles.length === 0) && kind === 'mcq' && (
                 <label style={{ ...note, display: 'block', marginTop: 8 }}>Mỗi câu có mấy ô chọn?
                   <select style={input} value={options} onChange={e => { setOptions(Number(e.target.value)); setFirst(null); }}>
                     {[2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
                   </select>
                 </label>
               )}
-              <div style={{ ...note, marginTop: 8 }}>Chỉ cần bấm gần ô tròn: máy tự hút vào đúng tâm (vòng xanh).</div>
+              <div style={{ ...note, marginTop: 8 }}>Bấm gần ô đầu và ô cuối của khung: máy tự hút vào tâm và tự đếm số câu, số cột.</div>
               <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, background: '#EFF6FF', fontSize: 14, color: '#1E3A8A' }}>
                 {used(kind) ? `${k.name} đã được đánh dấu.` : !first ? <>Bấm vào giữa <b>{k.first}</b>.</> : <>Bấm vào giữa <b>{k.last}</b>.</>}
                 {first && !used(kind) && (
@@ -392,7 +438,7 @@ export default function TemplateBuilderPage() {
 
               {numbered.map(({ r, title }) => (
                 <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 0', borderBottom: '1px solid #F3F4F6', fontSize: 13 }}>
-                  <span>{title}</span>
+                  <span>{title}{r.kind === 'mcq' ? `, ${r.cols} ô chọn` : ''}</span>
                   <Button size="sm" variant="secondary" onClick={() => { setRegions(rs => rs.filter(x => x.id !== r.id)); changed(); }}>Xoá</Button>
                 </div>
               ))}
