@@ -21,6 +21,7 @@ import json
 import re
 import shutil
 from datetime import datetime
+from uuid import uuid4
 from pathlib import Path
 
 import cv2
@@ -45,6 +46,11 @@ from app.models.user import User
 from app.repositories.template_repository import TemplateRepository
 
 router = APIRouter(prefix="/custom-forms", tags=["custom-forms"])
+
+# 2026-12-22: "ai cũng có thể cấu hình format của đề thi" — every account that
+# grades may now define answer-sheet templates (before: admin only). Editing,
+# renaming, copying and deleting stay limited to the template's owner.
+_editor = require_roles("admin", "teacher")
 
 # ── Storage paths ─────────────────────────────────────────────────────────────
 
@@ -252,12 +258,7 @@ def get_custom_form(
 def compile_custom_form(
     payload: CompileRequest,
     db:      Session = Depends(get_db),
-    # 2026-08-07: "t muốn 2 chức năng này chỉ có tài khoản admin có" — Template
-    # phiếu (TemplatePage.tsx) và Tạo Template Toạ Độ (TemplateCoordinatePage.tsx)
-    # chỉ dùng customFormsApi để TẠO/SỬA/XOÁ template — các route GET (list/get)
-    # vẫn mở cho mọi role vì AnswerKeyPage/SheetReviewPage/ResultsPage/
-    # ExcelPreviewPage cần đọc danh sách template để chấm bài bình thường.
-    user:    User    = Depends(require_roles("admin")),
+    user:    User    = Depends(_editor),
 ):
     """
     Compile areas → template JSON, persist to disk + DB.
@@ -276,56 +277,53 @@ def compile_custom_form(
     except CompileError as exc:
         raise HTTPException(400, {"message": "Compile thất bại", "errors": exc.errors})
 
+    repo = TemplateRepository(db)
+
+    # The row this save goes to: by ID when editing (prevents duplicates),
+    # else the caller's template of the same name.
+    if payload.template_id is not None:
+        match = repo.get_custom_by_id_and_owner(payload.template_id, user.id)
+        if match is None:
+            raise HTTPException(404, "Không tìm thấy template để cập nhật")
+    else:
+        existing = repo.list_custom_by_owner(user.id)
+        match = next((t for t in existing if t.name == payload.name), None)
+
     forms_dir = _ensure_forms_dir()
-    # Derive stable file ID from user + name
-    form_slug  = _safe_id(f"u{user.id}_{payload.name}")
+    # File names come from user + name. Two names can give the same one ("Đề"
+    # / "Đa", or a renamed template), so never write over another row's files.
+    form_slug = _safe_id(f"u{user.id}_{payload.name}")
     tpl_path   = forms_dir / f"{form_slug}.template.json"
+    if repo.file_used_by_other(str(tpl_path), match.id if match else None):
+        form_slug = f"{form_slug}_{uuid4().hex[:8]}"
+        tpl_path  = forms_dir / f"{form_slug}.template.json"
     areas_path = forms_dir / f"{form_slug}.areas.json"
 
     tpl_path.write_text(json.dumps(compiled, indent=2, ensure_ascii=False), encoding="utf-8")
     areas_path.write_text(json.dumps(payload.areas, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # Upsert DB row
-    repo = TemplateRepository(db)
-
-    if payload.template_id is not None:
-        # Edit mode: update by ID (prevents creating duplicates when editing)
-        match = repo.get_custom_by_id_and_owner(payload.template_id, user.id)
-        if match:
-            tpl = repo.update(
-                match,
-                name=payload.name,
-                file_path=str(tpl_path),
-                areas_path=str(areas_path),
-                page_width=page_dims[0],
-                page_height=page_dims[1],
-            )
-        else:
-            raise HTTPException(404, "Không tìm thấy template để cập nhật")
+    if match:
+        tpl = repo.update(
+            match,
+            name=payload.name,
+            file_path=str(tpl_path),
+            areas_path=str(areas_path),
+            page_width=page_dims[0],
+            page_height=page_dims[1],
+        )
     else:
-        # Create mode: upsert by name (existing behavior)
-        existing = repo.list_custom_by_owner(user.id)
-        match = next((t for t in existing if t.name == payload.name), None)
-        if match:
-            tpl = repo.update(
-                match,
-                file_path=str(tpl_path),
-                areas_path=str(areas_path),
-                page_width=page_dims[0],
-                page_height=page_dims[1],
-            )
-        else:
-            tpl = repo.create(
-                name=payload.name,
-                type="custom",
-                version="1.0",
-                file_path=str(tpl_path),
-                areas_path=str(areas_path),
-                page_width=page_dims[0],
-                page_height=page_dims[1],
-                owner_user_id=user.id,
-                is_default=False,
-            )
+        tpl = repo.create(
+            name=payload.name,
+            type="custom",
+            version="1.0",
+            file_path=str(tpl_path),
+            areas_path=str(areas_path),
+            page_width=page_dims[0],
+            page_height=page_dims[1],
+            owner_user_id=user.id,
+            is_default=False,
+        )
 
     answer_fields = extract_answer_fields_from_template(compiled, payload.areas)
 
@@ -339,10 +337,32 @@ def compile_custom_form(
     }
 
 
+def _find_bubbles(gray: np.ndarray) -> list[list[float]]:
+    """Centres of the round bubbles on an aligned sheet, so a click in the
+    template builder can snap to the exact centre."""
+    binary = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                   cv2.THRESH_BINARY_INV, 31, 8)
+    contours, _ = cv2.findContours(binary, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    found: list[list[float]] = []
+    for c in contours:
+        x, y, w, h = cv2.boundingRect(c)
+        if not (10 <= w <= 34 and 10 <= h <= 34 and 0.8 <= w / h <= 1.25):
+            continue
+        hull = cv2.convexHull(c)
+        area, around = cv2.contourArea(hull), cv2.arcLength(hull, True)
+        # a circle: 4πA/P² near 1 (a square is 0.785) and π/4 of its box
+        if around == 0 or 4 * np.pi * area / around ** 2 < 0.82 or area / (w * h) > 0.86:
+            continue
+        cx, cy = x + w / 2, y + h / 2
+        if all(abs(cx - a) > 6 or abs(cy - b) > 6 for a, b in found):
+            found.append([cx, cy])
+    return found
+
+
 @router.post("/align-image")
 async def align_image_for_picker(
     file: UploadFile = File(...),
-    _:    User        = Depends(require_roles("admin")),
+    _:    User        = Depends(_editor),
 ):
     """
     Preprocess an uploaded image exactly as the OMR engine would before reading:
@@ -402,13 +422,14 @@ async def align_image_for_picker(
         "height":         ALIGN_SIZE[1],
         "align_method":   method,
         "pageDimensions": ALIGN_SIZE,
+        "bubbles":        _find_bubbles(aligned),
     }
 
 
 @router.post("/preview-grid")
 def preview_grid(
     payload: PreviewGridRequest,
-    _:       User    = Depends(require_roles("admin")),
+    _:       User    = Depends(_editor),
 ):
     """
     Compute bubble grid coordinates for a single area dict.
@@ -432,7 +453,7 @@ def rename_custom_form(
     template_id: int,
     payload:     RenameRequest,
     db:          Session = Depends(get_db),
-    user:        User    = Depends(require_roles("admin")),
+    user:        User    = Depends(_editor),
 ):
     new_name = payload.name.strip()
     if not new_name:
@@ -448,7 +469,7 @@ def rename_custom_form(
 def delete_custom_form(
     template_id: int,
     db:          Session = Depends(get_db),
-    user:        User    = Depends(require_roles("admin")),
+    user:        User    = Depends(_editor),
 ):
     repo = TemplateRepository(db)
     tpl  = _get_owned_or_404(template_id, user, repo)
@@ -473,7 +494,7 @@ def delete_custom_form(
 def duplicate_custom_form(
     template_id: int,
     db:          Session = Depends(get_db),
-    user:        User    = Depends(require_roles("admin")),
+    user:        User    = Depends(_editor),
 ):
     repo = TemplateRepository(db)
     tpl  = _get_owned_or_404(template_id, user, repo)

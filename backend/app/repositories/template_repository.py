@@ -49,6 +49,13 @@ class TemplateRepository:
             .first()
         )
 
+    def file_used_by_other(self, file_path: str, template_id: int | None) -> bool:
+        """True if a row other than `template_id` uses this compiled file."""
+        q = self.db.query(Template.id).filter(Template.file_path == file_path)
+        if template_id is not None:
+            q = q.filter(Template.id != template_id)
+        return q.first() is not None
+
     def create(self, name: str, type: str = "vju_sbd8", **kwargs) -> Template:
         tpl = Template(name=name, type=type, **kwargs)
         self.db.add(tpl)

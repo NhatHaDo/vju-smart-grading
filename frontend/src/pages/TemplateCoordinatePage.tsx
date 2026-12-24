@@ -27,7 +27,7 @@ type PickStep     = 'roi' | 'box' | 'hgap' | 'vgap' | 'done';
 type SubMode      = 'firstlast' | 'multi';
 type TemplateMode = 'vju_preset' | 'custom';
 
-interface FieldDef {
+export interface FieldDef {
   key:                string;
   label:              string;
   shortLabel:         string;
@@ -56,7 +56,7 @@ interface FieldDef {
   decimalPositions?:  number[];
 }
 
-interface FieldMeasurement {
+export interface FieldMeasurement {
   box:              [number, number, number, number] | null;
   origin:           [number, number] | null;
   bubbleDimensions: [number, number] | null;
@@ -383,7 +383,7 @@ function buildSignedDecimalAreas(def: FieldDef, fm: FieldMeasurement, pageDims: 
   return areas;
 }
 
-function fieldToPayload(def: FieldDef, fm: FieldMeasurement, pageDims: [number, number]): Record<string, unknown>[] {
+export function fieldToPayload(def: FieldDef, fm: FieldMeasurement, pageDims: [number, number]): Record<string, unknown>[] {
   if (def.fieldType === 'QTYPE_SIGNED_DECIMAL') {
     return buildSignedDecimalAreas(def, fm, pageDims);
   }
@@ -542,15 +542,16 @@ export default function TemplateCoordinatePage() {
   const completedCount = activeFields.filter(d => isComplete(fieldStates[d.key] ?? initFm(d))).length;
 
   // ── Fit page ──────────────────────────────────────────────────────────────
-  function computeFitZoom(w: number, h: number): number {
+  // Fit the sheet to the WIDTH of the work area (scroll for the rest): fitting
+  // the whole page into the height left it too small to aim at a bubble.
+  function computeFitZoom(w: number): number {
     const container = canvasContainerRef.current;
-    const cw = container ? Math.max(300, container.clientWidth  - 20) : 700;
-    const ch = container ? Math.max(300, container.clientHeight - 50) : 900;
-    return Math.round(Math.min(cw / w, ch / h, 1.0) * 20) / 20;
+    const cw = container ? Math.max(300, container.clientWidth - 20) : 700;
+    return Math.floor(Math.min(cw / w, 1.2) * 20) / 20;
   }
   function fitPage() {
     if (!imgRef.current) return;
-    setZoom(computeFitZoom(pageDims[0], pageDims[1]));
+    setZoom(computeFitZoom(pageDims[0]));
   }
 
   // ── Canvas resize ─────────────────────────────────────────────────────────
@@ -705,12 +706,7 @@ export default function TemplateCoordinatePage() {
       imgRef.current = img;
       const w = img.naturalWidth, h = img.naturalHeight;
       setPageDims([w, h]);
-      const container = canvasContainerRef.current;
-      if (container) {
-        const cw = Math.max(300, container.clientWidth  - 20);
-        const ch = Math.max(300, container.clientHeight - 50);
-        setZoom(Math.round(Math.min(cw / w, ch / h, 1.0) * 20) / 20);
-      } else { setZoom(0.7); }
+      setZoom(computeFitZoom(w));
     };
     img.src = imgSrc;
   }, [imgSrc]);
@@ -1308,24 +1304,7 @@ export default function TemplateCoordinatePage() {
 
   // ── Image upload ──────────────────────────────────────────────────────────
   async function handleImageUpload(file: File) {
-    let imageFile: File = file;
-    if (file.type === 'application/pdf') {
-      const fd = new FormData(); fd.append('file', file);
-      try {
-        const res = await requestRaw('/api/v1/custom-forms/pdf-preview', { method: 'POST', body: fd });
-        if (res.ok) {
-          const d = await res.json() as { image?: string; mime?: string };
-          if (d.image) {
-            const mimeType = d.mime ?? 'image/png';
-            const byteStr  = atob(d.image);
-            const ab = new ArrayBuffer(byteStr.length);
-            const ua = new Uint8Array(ab);
-            for (let i = 0; i < byteStr.length; i++) ua[i] = byteStr.charCodeAt(i);
-            imageFile = new File([ab], 'page.png', { type: mimeType });
-          }
-        }
-      } catch { /* keep original */ }
-    }
+    const imageFile = file;
 
     const fd2 = new FormData(); fd2.append('file', imageFile);
     try {
@@ -1362,6 +1341,11 @@ export default function TemplateCoordinatePage() {
     }
     setSaving(true); setSaveMsg('');
     try {
+      // saving a new template under an existing name replaces that template
+      if (editingTemplateId == null) {
+        const { forms } = await customFormsApi.list();
+        if (forms.some(f => f.name === templateName) && !window.confirm(`Đã có mẫu tên "${templateName}". Ghi đè mẫu đó?`)) return;
+      }
       const compilePayload: Record<string, unknown> = {
         name: templateName, pageDimensions: pageDims, areas, use_crop_on_markers: false,
       };
@@ -1592,9 +1576,9 @@ export default function TemplateCoordinatePage() {
               style={{ flex: '1 1 140px', padding: '5px 9px', borderRadius: 7, border: '1.5px solid #E5E7EB', fontSize: 12, fontFamily: 'inherit', outline: 'none' }}
             />
             <Button size="sm" icon={<FileImage size={13} />} variant="secondary" onClick={() => fileInputRef.current?.click()}>
-              Upload ảnh/PDF
+              Upload ảnh
             </Button>
-            <input ref={fileInputRef} type="file" accept="image/*,.pdf" style={{ display: 'none' }}
+            <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }}
               onChange={e => { const f = e.target.files?.[0]; if (f) handleImageUpload(f); e.target.value = ''; }} />
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 11, color: '#6B7280' }}>Zoom {Math.round(zoom * 100)}%</span>
@@ -1602,7 +1586,7 @@ export default function TemplateCoordinatePage() {
                 onChange={e => setZoom(+e.target.value / 100)}
                 style={{ width: 80, accentColor: '#C8102E' }} />
               <button onClick={fitPage} style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, border: '1.5px solid #E5E7EB', background: '#F9FAFB', color: '#374151', cursor: 'pointer', fontFamily: 'inherit' }}>
-                Fit page
+                Vừa màn hình
               </button>
             </div>
             {saveMsg && <div style={{ fontSize: 11, color: '#065F46', background: '#D1FAE5', padding: '4px 10px', borderRadius: 6 }}>{saveMsg}</div>}
@@ -1660,7 +1644,7 @@ export default function TemplateCoordinatePage() {
                         Template đã được tải
                       </div>
                       <div style={{ fontSize: 12, color: '#78350F', lineHeight: 1.7, marginBottom: 16, background: '#FEF3C7', padding: '10px 14px', borderRadius: 8 }}>
-                        Hãy upload ảnh hoặc PDF cùng loại phiếu để overlay và chỉnh sửa tọa độ.
+                        Hãy upload ảnh cùng loại phiếu để overlay và chỉnh sửa tọa độ.
                         Các vùng đã define sẽ hiển thị lên ảnh.
                       </div>
                     </>
@@ -1668,7 +1652,7 @@ export default function TemplateCoordinatePage() {
                     <>
                       <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1a1a', marginBottom: 6 }}>Chưa có ảnh</div>
                       <div style={{ fontSize: 12, color: '#71717a', lineHeight: 1.6, marginBottom: 16 }}>
-                        Upload ảnh hoặc PDF để bắt đầu<br />tạo template tọa độ
+                        Upload ảnh để bắt đầu<br />tạo template tọa độ
                       </div>
                     </>
                   )}
@@ -1678,7 +1662,7 @@ export default function TemplateCoordinatePage() {
                     border: '2px solid #C8102E', background: '#C8102E', color: '#fff',
                     cursor: 'pointer', fontFamily: 'inherit',
                   }}>
-                    <Upload size={13} /> Upload ảnh / PDF
+                    <Upload size={13} /> Upload ảnh
                   </button>
                 </div>
               </div>

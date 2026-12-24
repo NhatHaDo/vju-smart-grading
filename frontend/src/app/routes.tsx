@@ -15,6 +15,7 @@ import ResultsPage       from '../pages/ResultsPage';
 import ReviewErrorsPage  from '../pages/ReviewErrorsPage';
 import AnswerKeyPage     from '../pages/AnswerKeyPage';
 import TemplatePage      from '../pages/TemplatePage';
+import TemplateBuilderPage from '../pages/TemplateBuilderPage';
 import TemplateCoordinatePage from '../pages/TemplateCoordinatePage';
 import AnalyticsPage     from '../pages/AnalyticsPage';
 import ExcelPreviewPage  from '../pages/ExcelPreviewPage';
@@ -34,15 +35,19 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-// 2026-08-07: "t muốn 2 chức năng này chỉ có tài khoản admin có" — chặn
-// thẳng ở route, không chỉ ẩn icon Sidebar, để user không-admin gõ thẳng
-// URL /app/templates hay /app/template-coordinate cũng không vào được
-// (API phía sau đã trả 403 rồi, nhưng redirect ngay ở đây cho trải nghiệm
-// sạch hơn thay vì hiện trang trống/lỗi gọi API).
-function RequireAdmin({ children }: { children: React.ReactNode }) {
+// Template phiếu: every account that grades (2026-12-22; before: admin only).
+// The API refuses viewers too; redirecting here avoids a page full of errors.
+function RequireEditor({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  if (user?.role !== 'admin') return <Navigate to="/app" replace />;
+  if (user?.role === 'viewer') return <Navigate to="/app" replace />;
   return <>{children}</>;
+}
+
+// The manual coordinate screen is only for sheets the simple page can't do
+// (?manual=1) and for saved templates it can't open; old links go to the new page.
+function Coordinate() {
+  const { search } = useLocation();
+  return search ? <TemplateCoordinatePage /> : <Navigate to="/app/templates/new" replace />;
 }
 
 // /app/qr?k=… — the link in mã QR made before the public /qr page existed
@@ -90,8 +95,9 @@ export default function AppRoutes() {
         <Route path="results"         element={<ResultsPage />} />
         <Route path="review-errors"   element={<ReviewErrorsPage />} />
         <Route path="answer-key"      element={<AnswerKeyPage />} />
-        <Route path="templates"       element={<RequireAdmin><TemplatePage /></RequireAdmin>} />
-        <Route path="template-coordinate" element={<RequireAdmin><TemplateCoordinatePage /></RequireAdmin>} />
+        <Route path="templates"       element={<RequireEditor><TemplatePage /></RequireEditor>} />
+        <Route path="templates/new"   element={<RequireEditor><TemplateBuilderPage /></RequireEditor>} />
+        <Route path="template-coordinate" element={<RequireEditor><Coordinate /></RequireEditor>} />
         <Route path="ocr-qr"               element={<Navigate to="/app/template-coordinate" replace />} />
         <Route path="analytics"       element={<AnalyticsPage />} />
         <Route path="excel-preview"   element={<ExcelPreviewPage />} />

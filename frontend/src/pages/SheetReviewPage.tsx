@@ -487,7 +487,7 @@ export default function SheetReviewPage() {
                         onClick={() => navigate('/app/templates')}
                         style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#C8102E', fontFamily: 'inherit', fontSize: 13, fontWeight: 700, padding: 0 }}
                       >
-                        Vào Template phiếu để define →
+                        Vào Mẫu phiếu để tạo →
                       </button>
                     </div>
                   ) : (

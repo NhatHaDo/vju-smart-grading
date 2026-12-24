@@ -22,6 +22,7 @@ import {
   TableProperties,
   Library,
   Shuffle,
+  LayoutTemplate,
 } from 'lucide-react';
 import { useAuth } from '../../app/providers';
 import type { Role } from '../../types/auth';
@@ -58,9 +59,9 @@ export const NAV_ITEMS: NavItem[] = [
   // nav destination was redundant. Route still exists (harmless if bookmarked)
   // but is no longer a first-class nav item.
   { to: '/app/answer-key',   icon: <Key          size={20} />, label: 'Answer Key', group: 3 },
-  // 2026-09-30: "Template phiếu" + "Tạo Template Tọa Độ" hidden from the menu
-  // (the shared Mẫu 40 template is now installed automatically). Routes
-  // /app/templates and /app/template-coordinate still work for admins.
+  // 2026-12-22: back in the menu so every teacher can set up their own sheet;
+  // "Tạo Template Tọa Độ" is opened from this page.
+  { to: '/app/templates',    icon: <LayoutTemplate size={20} />, label: 'Mẫu phiếu', roles: ['admin', 'teacher'], group: 3 },
 ];
 
 export const BOTTOM_ITEMS: NavItem[] = [
