@@ -205,9 +205,14 @@ export default function SheetReviewPage() {
     // so it always re-fetches fresh from the server instead of trusting any
     // cache; the sessionStorage write below exists only as a fallback for
     // AnswerKeyPage in case navigation state is unavailable.
+    // Only the latest choice counts: the page starts on Mẫu 40 and may switch to
+    // the teacher's own sheet while Mẫu 40 is still loading.
+    let live = true;
     setSchemaLoading(true);
+    setCustomTemplateSchema(null);
     customFormsApi.get(effectiveCustomId)
       .then(detail => {
+        if (!live) return;
         const schema = buildSchemaFromDetail(detail);
         setCustomTemplateSchema(schema);
         setPreviewAreas((detail.areas as TemplateAreaLike[]) ?? null);
@@ -220,8 +225,9 @@ export default function SheetReviewPage() {
         // the sidebar instead of always defaulting to VJU preset.
         saveLastUsedTemplate({ mode: 'custom', id: effectiveCustomId, name: detail.name ?? null });
       })
-      .catch(() => { setCustomTemplateSchema(null); setPreviewAreas(null); setPreviewPageW(null); setPreviewPageH(null); })
-      .finally(() => setSchemaLoading(false));
+      .catch(() => { if (!live) return; setCustomTemplateSchema(null); setPreviewAreas(null); setPreviewPageW(null); setPreviewPageH(null); })
+      .finally(() => { if (live) setSchemaLoading(false); });
+    return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveCustomId, effectiveTemplateMode]);
 
@@ -561,7 +567,7 @@ export default function SheetReviewPage() {
                   // check its id BEFORE the generic custom-mode branch below,
                   // otherwise that branch always wins and this real photo
                   // never shows (dead code — was unreachable).
-                  pinnedPreviewImage(selectedPinnedCustomId) ? pinnedPreviewImage(selectedPinnedCustomId)
+                  templateMode !== 'custom' && pinnedPreviewImage(selectedPinnedCustomId) ? pinnedPreviewImage(selectedPinnedCustomId)
                   : effectiveTemplateMode === 'custom' ? null
                   : templateVariant === 'sbd4' ? VJU_SBD4_PREVIEW_IMAGE
                   : VJU_SBD8_PREVIEW_IMAGE
